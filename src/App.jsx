@@ -2,8 +2,6 @@
 
 import React from "react";
 
-
-
 // --- Firebase Imports ---
 
 import { initializeApp } from "firebase/app";
@@ -12,45 +10,41 @@ import { getAuth, signInAnonymously, onAuthStateChanged } from "firebase/auth";
 
 import {
 
-    getFirestore,
+    getFirestore,
 
-    collection,
+    collection,
 
-    doc,
+    doc,
 
-    onSnapshot,
+    onSnapshot,
 
-    addDoc,
+    addDoc,
 
-    updateDoc,
+    updateDoc,
 
-    deleteDoc,
+    deleteDoc,
 
-    query,
+    query,
 
-    serverTimestamp,
+    serverTimestamp,
 
-    where
+    where
 
 } from "firebase/firestore";
 
 import {
 
-    getStorage,
+    getStorage,
 
-    ref,
+    ref,
 
-    uploadString,
+    uploadString,
 
-    getDownloadURL,
+    getDownloadURL,
 
-    uploadBytes
+    uploadBytes
 
 } from "firebase/storage";
-
-
-
-
 
 // --- Helper: Icon Components (as SVGs) ---
 
@@ -62,85 +56,71 @@ const IconPlus = () => ( <svg xmlns="http://www.w3.org/2000/svg" width="16" heig
 
 const IconX = () => ( <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg> );
 
-
-
 // --- Main App Component ---
 
 export default function TechFestPortal() {
 
-    // --- Firebase State ---
+    // --- Firebase State ---
 
-    const [db, setDb] = React.useState(null);
+    const [db, setDb] = React.useState(null);
 
-    const [storage, setStorage] = React.useState(null);
+    const [storage, setStorage] = React.useState(null);
 
-    const [isFirebaseReady, setIsFirebaseReady] = React.useState(false);
+    const [isFirebaseReady, setIsFirebaseReady] = React.useState(false);
 
+    // --- Form State ---
 
+    const [firstName, setFirstName] = React.useState("");
 
-    // --- Form State ---
+    const [middleName, setMiddleName] = React.useState("");
 
-    const [firstName, setFirstName] = React.useState("");
+    const [lastName, setLastName] = React.useState("");
 
-    const [middleName, setMiddleName] = React.useState("");
+    const [phone, setPhone] = React.useState("");
 
-    const [lastName, setLastName] = React.useState("");
+    const [gender, setGender] = React.useState("");
 
-    const [phone, setPhone] = React.useState("");
+    const [email, setEmail] = React.useState("");
 
-    const [gender, setGender] = React.useState("");
+    const [address, setAddress] = React.useState("");
 
-    const [email, setEmail] = React.useState("");
+    const [selectedZonal, setSelectedZonal] = React.useState("");
 
-    const [address, setAddress] = React.useState("");
+    const [paymentProof, setPaymentProof] = React.useState(null);
 
-    const [selectedZonal, setSelectedZonal] = React.useState("");
+    // --- Validation State ---
 
-    const [paymentProof, setPaymentProof] = React.useState(null);
+    const [errors, setErrors] = React.useState({});
 
+    const [isLoading, setIsLoading] = React.useState(false);
 
+    // --- Data from Firestore ---
 
-    // --- Validation State ---
+    const [zonals, setZonals] = React.useState([]); // Admin data
 
-    const [errors, setErrors] = React.useState({});
+    const [currentZonalQR, setCurrentZonalQR] = React.useState(null);
 
-    const [isLoading, setIsLoading] = React.useState(false);
+    // --- UI State (Modals, Toasts) ---
 
+    const [adminOpen, setAdminOpen] = React.useState(false);
 
+    const [editingZone, setEditingZone] = React.useState(null);
 
-    // --- Data from Firestore ---
+    const [zoneNameInput, setZoneNameInput] = React.useState("");
 
-    const [zonals, setZonals] = React.useState([]); // Admin data
+    const [zoneQRPreview, setZoneQRPreview] = React.useState(null);
 
-    const [currentZonalQR, setCurrentZonalQR] = React.useState(null);
+    const [toastMessage, setToastMessage] = React.useState("");
 
+    const [confirmModal, setConfirmModal] = React.useState({ isOpen: false, title: "", message: "", onConfirm: null });
 
+    const zonalAddresses = ["Delhi", "Mumbai", "Gandhinagar", "Hyderabad", "Nagpur", "Bengaluru", "Bhopal"];
 
-    // --- UI State (Modals, Toasts) ---
+    React.useEffect(() => {
 
-    const [adminOpen, setAdminOpen] = React.useState(false);
+        try {
 
-    const [editingZone, setEditingZone] = React.useState(null);
-
-    const [zoneNameInput, setZoneNameInput] = React.useState("");
-
-    const [zoneQRPreview, setZoneQRPreview] = React.useState(null);
-
-    const [toastMessage, setToastMessage] = React.useState("");
-
-    const [confirmModal, setConfirmModal] = React.useState({ isOpen: false, title: "", message: "", onConfirm: null });
-
-
-
-    const zonalAddresses = ["Delhi", "Mumbai", "Gandhinagar", "Hyderabad", "Nagpur", "Bengaluru", "Bhopal"];
-
-
-
-    React.useEffect(() => {
-
-        try {
-
-            const firebaseConfig = {
+            const firebaseConfig = {
                 apiKey: import.meta.env.VITE_FIREBASE_API_KEY,
                 authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN,
                 projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID,
@@ -150,782 +130,708 @@ export default function TechFestPortal() {
                 measurementId: import.meta.env.VITE_FIREBASE_MEASUREMENT_ID,
             };
 
-           
+            if (!firebaseConfig.apiKey || firebaseConfig.apiKey === "YOUR_API_KEY") {
 
-            if (!firebaseConfig.apiKey || firebaseConfig.apiKey === "YOUR_API_KEY") {
+                alert("CRITICAL ERROR: Firebase is not configured.");
 
-                alert("CRITICAL ERROR: Firebase is not configured.");
+                return;
 
-                return;
+            }
 
-            }
+            const app = initializeApp(firebaseConfig);
 
+            const auth = getAuth(app);
 
+            const firestore = getFirestore(app);
 
-            const app = initializeApp(firebaseConfig);
+            const storageInstance = getStorage(app);
 
-            const auth = getAuth(app);
+            setDb(firestore);
 
-            const firestore = getFirestore(app);
+            setStorage(storageInstance);
 
-            const storageInstance = getStorage(app);
+            onAuthStateChanged(auth, (currentUser) => {
 
-            setDb(firestore);
+                if (currentUser) setIsFirebaseReady(true);
 
-            setStorage(storageInstance);
+            });
 
+            signInAnonymously(auth);
 
+        } catch (error) { console.error("Error initializing Firebase:", error); }
 
-            onAuthStateChanged(auth, (currentUser) => {
+    }, []);
 
-                if (currentUser) setIsFirebaseReady(true);
+    React.useEffect(() => {
 
-            });
+        if (!isFirebaseReady || !db) return;
 
-           
+        const zonalsCollection = collection(db, "zonals");
 
-            signInAnonymously(auth);
+        const q = query(zonalsCollection);
 
+        const unsubscribe = onSnapshot(q, (querySnapshot) => {
 
+            const zonalsData = querySnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
 
-        } catch (error) { console.error("Error initializing Firebase:", error); }
+            setZonals(zonalsData);
 
-    }, []);
+        }, (error) => console.error("Error fetching zonals:", error));
 
+        return () => unsubscribe();
 
+    }, [isFirebaseReady, db]);
 
-    React.useEffect(() => {
+    React.useEffect(() => {
 
-        if (!isFirebaseReady || !db) return;
+        if (!db || !selectedZonal) {
 
-       
+            setCurrentZonalQR(null);
 
-        const zonalsCollection = collection(db, "zonals");
+            return;
 
-        const q = query(zonalsCollection);
+        }
 
-        const unsubscribe = onSnapshot(q, (querySnapshot) => {
+        const q = query(collection(db, "zonals"), where("name", "==", selectedZonal));
 
-            const zonalsData = querySnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+        const unsubscribe = onSnapshot(q, (querySnapshot) => {
 
-            setZonals(zonalsData);
+            if (!querySnapshot.empty) {
 
-        }, (error) => console.error("Error fetching zonals:", error));
+                setCurrentZonalQR(querySnapshot.docs[0].data().qr);
 
+            } else {
 
+                setCurrentZonalQR(null);
 
-        return () => unsubscribe();
+            }
 
-    }, [isFirebaseReady, db]);
+        });
 
+        return () => unsubscribe();
 
+    }, [db, selectedZonal]);
 
-    React.useEffect(() => {
+    const validateAll = () => {
 
-        if (!db || !selectedZonal) {
+        const newErr = {};
 
-            setCurrentZonalQR(null);
+        if (!firstName.trim()) newErr.firstName = "First name is required.";
 
-            return;
+        if (!lastName.trim()) newErr.lastName = "Last name is required.";
 
-        }
+        if (phone.length !== 10) newErr.phone = "Enter exactly 10 digits.";
 
-        const q = query(collection(db, "zonals"), where("name", "==", selectedZonal));
+        if (!gender) newErr.gender = "Please select a gender.";
 
-        const unsubscribe = onSnapshot(q, (querySnapshot) => {
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) newErr.email = "Enter a valid email address.";
 
-            if (!querySnapshot.empty) {
+        if (!selectedZonal) newErr.zonal = "Please select your zonal location.";
 
-                setCurrentZonalQR(querySnapshot.docs[0].data().qr);
+        if (!paymentProof) newErr.paymentProof = "Payment proof is required.";
 
-            } else {
+        setErrors(newErr);
 
-                setCurrentZonalQR(null);
+        return Object.keys(newErr).length === 0;
 
-            }
+    };
 
-        });
+    const showToast = (message) => {
 
-        return () => unsubscribe();
+        setToastMessage(message);
 
-    }, [db, selectedZonal]);
+        setTimeout(() => setToastMessage(""), 3000);
 
+    };
 
+    const handlePaymentProofUpload = (file) => {
 
-    const validateAll = () => {
+        if (file) {
 
-        const newErr = {};
+            setPaymentProof(file);
 
-        if (!firstName.trim()) newErr.firstName = "First name is required.";
+        }
 
-        if (!lastName.trim()) newErr.lastName = "Last name is required.";
+    };
 
-        if (phone.length !== 10) newErr.phone = "Enter exactly 10 digits.";
+    const handleSubmit = async (e) => {
 
-        if (!gender) newErr.gender = "Please select a gender.";
+        e.preventDefault();
 
-        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) newErr.email = "Enter a valid email address.";
+        if (!validateAll()) return;
 
-        if (!selectedZonal) newErr.zonal = "Please select your zonal location.";
+        setIsLoading(true);
 
-        if (!paymentProof) newErr.paymentProof = "Payment proof is required.";
+        try {
 
-        setErrors(newErr);
+            const proofRef = ref(storage, `payment_proofs/${Date.now()}-${paymentProof.name}`);
 
-        return Object.keys(newErr).length === 0;
+            await uploadBytes(proofRef, paymentProof);
 
-    };
+            const paymentProofUrl = await getDownloadURL(proofRef);
 
-   
+            await addDoc(collection(db, "registrations"), {
 
-    const showToast = (message) => {
+                firstName: firstName.trim(), middleName: middleName.trim(), lastName: lastName.trim(),
 
-        setToastMessage(message);
+                phone, gender, email, address: address.trim(), zonalAddress: selectedZonal,
 
-        setTimeout(() => setToastMessage(""), 3000);
+                paymentProofUrl,
 
-    };
+                createdAt: serverTimestamp(),
 
+            });
 
+            showToast("Registration successful!");
 
-    const handlePaymentProofUpload = (file) => {
+            setFirstName(""); setMiddleName(""); setLastName("");
 
-        if (file) {
+            setPhone(""); setGender(""); setEmail(""); setAddress("");
 
-            setPaymentProof(file);
+            setSelectedZonal(""); setPaymentProof(null); setErrors({});
 
-        }
+            document.getElementById('payment-proof-input').value = null;
 
-    };
+        } catch (error) {
 
+            console.error("Error submitting form:", error);
 
+            showToast("Submission failed. Please try again.");
 
-    const handleSubmit = async (e) => {
+        } finally {
 
-        e.preventDefault();
+            setIsLoading(false);
 
-        if (!validateAll()) return;
+        }
 
+    };
 
+    const openEditZoneModal = (zone) => {
 
-        setIsLoading(true);
+        setEditingZone(zone);
 
-        try {
+        setZoneNameInput(zone.name);
 
-            const proofRef = ref(storage, `payment_proofs/${Date.now()}-${paymentProof.name}`);
+        setZoneQRPreview(zone.qr || null);
 
-            await uploadBytes(proofRef, paymentProof);
+    };
 
-            const paymentProofUrl = await getDownloadURL(proofRef);
+    const openAddZoneModal = () => {
 
+        setEditingZone(null);
 
+        setZoneNameInput("");
 
-            await addDoc(collection(db, "registrations"), {
+        setZoneQRPreview(null);
 
-                firstName: firstName.trim(), middleName: middleName.trim(), lastName: lastName.trim(),
+    };
 
-                phone, gender, email, address: address.trim(), zonalAddress: selectedZonal,
+    const saveZone = async () => {
 
-                paymentProofUrl,
+        const nameTrim = zoneNameInput.trim();
 
-                createdAt: serverTimestamp(),
+        if (!nameTrim) return;
 
-            });
+        setIsLoading(true);
 
+        try {
 
+            let finalQrUrl = editingZone?.qr || null;
 
-            showToast("Registration successful!");
+            if (zoneQRPreview && zoneQRPreview.startsWith('data:image')) {
 
-            setFirstName(""); setMiddleName(""); setLastName("");
+                const storageRef = ref(storage, `qrcodes/${nameTrim.replace(/\s+/g, '-')}-${Date.now()}`);
 
-            setPhone(""); setGender(""); setEmail(""); setAddress("");
+                const uploadResult = await uploadString(storageRef, zoneQRPreview, 'data_url');
 
-            setSelectedZonal(""); setPaymentProof(null); setErrors({});
+                finalQrUrl = await getDownloadURL(uploadResult.ref);
 
-            document.getElementById('payment-proof-input').value = null;
+            }
 
-        } catch (error) {
+            const data = { name: nameTrim, qr: finalQrUrl };
 
-            console.error("Error submitting form:", error);
+            if (editingZone?.id) {
 
-            showToast("Submission failed. Please try again.");
+                await updateDoc(doc(db, "zonals", editingZone.id), data);
 
-        } finally {
+                showToast("Zonal updated.");
 
-            setIsLoading(false);
+            } else {
 
-        }
+                await addDoc(collection(db, 'zonals'), data);
 
-    };
+                showToast("Zonal added.");
 
-   
+            }
 
-    const openEditZoneModal = (zone) => {
+            openAddZoneModal();
 
-        setEditingZone(zone);
+        } catch (error) {
 
-        setZoneNameInput(zone.name);
+            console.error("Error saving zone:", error);
 
-        setZoneQRPreview(zone.qr || null);
+        } finally {
 
-    };
+            setIsLoading(false);
 
+        }
 
+    };
 
-    const openAddZoneModal = () => {
+    const handleDeleteZone = (zoneId) => {
 
-        setEditingZone(null);
+        setConfirmModal({
 
-        setZoneNameInput("");
+            isOpen: true, title: "Delete Zone", message: "Are you sure? This cannot be undone.",
 
-        setZoneQRPreview(null);
+            onConfirm: async () => {
 
-    };
+                try {
 
+                    await deleteDoc(doc(db, "zonals", zoneId));
 
+                    showToast("Zonal deleted.");
 
-    const saveZone = async () => {
+                } catch (error) { console.error("Error deleting zone:", error); }
 
-        const nameTrim = zoneNameInput.trim();
+                setConfirmModal({ isOpen: false });
 
-        if (!nameTrim) return;
+            }
 
-        setIsLoading(true);
+        });
 
-        try {
+    };
 
-            let finalQrUrl = editingZone?.qr || null;
+    const handleQRUpload = (file) => {
 
+        if (!file) return;
 
+        const reader = new FileReader();
 
-            if (zoneQRPreview && zoneQRPreview.startsWith('data:image')) {
+        reader.onload = (ev) => setZoneQRPreview(ev.target.result);
 
-                const storageRef = ref(storage, `qrcodes/${nameTrim.replace(/\s+/g, '-')}-${Date.now()}`);
+        reader.readAsDataURL(file);
 
-                const uploadResult = await uploadString(storageRef, zoneQRPreview, 'data_url');
+    };
 
-                finalQrUrl = await getDownloadURL(uploadResult.ref);
+    return (
 
-            }
+        <>
 
+            <div className="portal-container">
 
+                <div className="max-w-5xl mx-auto">
 
-            const data = { name: nameTrim, qr: finalQrUrl };
+                    <header className="mb-8 text-center">
 
+                        <h1 className="text-4xl md:text-5xl font-extrabold text-white tracking-tight">Techfest Hospitality Portal</h1>
 
+                        <p className="text-indigo-200 mt-2 text-lg">Register now for an unparalleled experience.</p>
 
-            if (editingZone?.id) {
+                    </header>
 
-                await updateDoc(doc(db, "zonals", editingZone.id), data);
+                    <main>
 
-                showToast("Zonal updated.");
+                        <form onSubmit={handleSubmit} className="form-card" noValidate>
 
-            } else {
+                            <fieldset className="form-section">
 
-                await addDoc(collection(db, 'zonals'), data);
+                                <legend>Personal Information</legend>
 
-                showToast("Zonal added.");
+                                <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
 
-            }
+                                    <InputField label="First Name*" error={errors.firstName} value={firstName} onChange={(e) => setFirstName(e.target.value.replace(/[^A-Za-z]/g, ""))} />
 
-            openAddZoneModal();
+                                    <InputField label="Middle Name" value={middleName} onChange={(e) => setMiddleName(e.target.value.replace(/[^A-Za-z]/g, ""))} />
 
-        } catch (error) {
+                                    <InputField label="Last Name*" error={errors.lastName} value={lastName} onChange={(e) => setLastName(e.target.value.replace(/[^A-Za-z]/g, ""))} />
 
-            console.error("Error saving zone:", error);
+                                </div>
 
-        } finally {
+                            </fieldset>
 
-            setIsLoading(false);
+                            <fieldset className="form-section">
 
-        }
+                                <legend>Contact & Personal Details</legend>
 
-    };
+                                <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
 
+                                    <InputField label="Phone Number*" placeholder="10-digit mobile" error={errors.phone} value={phone} onChange={(e) => setPhone(e.target.value.replace(/\D/g, "").slice(0, 10))} />
 
+                                    <div className="input-field">
 
-    const handleDeleteZone = (zoneId) => {
+                                        <label>Gender*</label>
 
-        setConfirmModal({
+                                        <select value={gender} onChange={(e) => setGender(e.target.value)} className={errors.gender ? 'has-error' : ''}>
 
-            isOpen: true, title: "Delete Zone", message: "Are you sure? This cannot be undone.",
+                                            <option value="">-- Select --</option>
 
-            onConfirm: async () => {
+                                            <option value="Male">Male</option>
 
-                try {
+                                            <option value="Female">Female</option>
 
-                    await deleteDoc(doc(db, "zonals", zoneId));
+                                            <option value="Rather not Say">Rather not Say</option>
 
-                    showToast("Zonal deleted.");
+                                            <option value="Others">Others</option>
 
-                } catch (error) { console.error("Error deleting zone:", error); }
+                                        </select>
 
-                setConfirmModal({ isOpen: false });
+                                        {errors.gender && <p className="error-text">{errors.gender}</p>}
 
-            }
+                                    </div>
 
-        });
+                                    <InputField label="Email Address*" type="email" placeholder="you@example.com" error={errors.email} value={email} onChange={(e) => setEmail(e.target.value)} hint="Updates will be shared via this email." />
 
-    };
+                                </div>
 
+                            </fieldset>
 
+                            <fieldset className="form-section">
 
-    const handleQRUpload = (file) => {
+                                <legend>Address</legend>
 
-        if (!file) return;
+                                 <textarea value={address} onChange={(e) => setAddress(e.target.value)} placeholder="Enter your full mailing address..." rows={4} />
 
-        const reader = new FileReader();
+                            </fieldset>
 
-        reader.onload = (ev) => setZoneQRPreview(ev.target.result);
+                            <fieldset className="form-section">
 
-        reader.readAsDataURL(file);
+                                <legend>Zonal Details & Payment</legend>
 
-    };
+                                <div className="grid grid-cols-1 md:grid-cols-2 gap-6 items-start">
 
+                                    <div className="space-y-6">
 
+                                        <div className="input-field">
 
-    return (
+                                            <label>Zonal Address*</label>
 
-        <>
+                                            <select value={selectedZonal} onChange={(e) => setSelectedZonal(e.target.value)} className={errors.zonal ? 'has-error' : ''}>
 
-            <div className="portal-container">
+                                                <option value="">-- Select a Zone --</option>
 
-                <div className="max-w-5xl mx-auto">
+                                                {zonalAddresses.map((zone) => <option key={zone} value={zone}>{zone}</option>)}
 
-                    <header className="mb-8 text-center">
+                                            </select>
 
-                        <h1 className="text-4xl md:text-5xl font-extrabold text-white tracking-tight">Techfest Hospitality Portal</h1>
+                                            {errors.zonal && <p className="error-text">{errors.zonal}</p>}
 
-                        <p className="text-indigo-200 mt-2 text-lg">Register now for an unparalleled experience.</p>
+                                        </div>
 
-                    </header>
+                                        {currentZonalQR && (
 
+                                            <div className="input-field">
 
+                                                <label>Upload Payment Proof*</label>
 
-                    <main>
+                                                <input id="payment-proof-input" type="file" accept="image/*" onChange={(e) => handlePaymentProofUpload(e.target.files[0])} className={errors.paymentProof ? 'has-error' : ''} />
 
-                        <form onSubmit={handleSubmit} className="form-card" noValidate>
+                                                {errors.paymentProof && <p className="error-text">{errors.paymentProof}</p>}
 
-                            <fieldset className="form-section">
+                                            </div>
 
-                                <legend>Personal Information</legend>
+                                        )}
 
-                                <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+                                    </div>
 
-                                    <InputField label="First Name*" error={errors.firstName} value={firstName} onChange={(e) => setFirstName(e.target.value.replace(/[^A-Za-z]/g, ""))} />
+                                    <div className="qr-container">
 
-                                    <InputField label="Middle Name" value={middleName} onChange={(e) => setMiddleName(e.target.value.replace(/[^A-Za-z]/g, ""))} />
+                                        {currentZonalQR ? (
 
-                                    <InputField label="Last Name*" error={errors.lastName} value={lastName} onChange={(e) => setLastName(e.target.value.replace(/[^A-Za-z]/g, ""))} />
+                                            <>
 
-                                </div>
+                                                <img src={currentZonalQR} alt="Zonal QR Code" className="qr-code"/>
 
-                            </fieldset>
+                                                <p>Scan to pay for {selectedZonal}</p>
 
+                                            </>
 
+                                        ) : (
 
-                            <fieldset className="form-section">
+                                            <div className="qr-placeholder">{selectedZonal ? 'QR code not available.' : 'Select a zone to see QR code.'}</div>
 
-                                <legend>Contact & Personal Details</legend>
+                                        )}
 
-                                <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+                                    </div>
 
-                                    <InputField label="Phone Number*" placeholder="10-digit mobile" error={errors.phone} value={phone} onChange={(e) => setPhone(e.target.value.replace(/\D/g, "").slice(0, 10))} />
+                                </div>
 
-                                    <div className="input-field">
+                            </fieldset>
 
-                                        <label>Gender*</label>
+                            <div className="form-footer">
 
-                                        <select value={gender} onChange={(e) => setGender(e.target.value)} className={errors.gender ? 'has-error' : ''}>
+                                 <button type="submit" disabled={isLoading} className="submit-button">{isLoading ? "Submitting..." : "Submit Registration"}</button>
 
-                                            <option value="">-- Select --</option>
+                            </div>
 
-                                            <option value="Male">Male</option>
+                        </form>
 
-                                            <option value="Female">Female</option>
+                    </main>
 
-                                            <option value="Rather not Say">Rather not Say</option>
+                     <div className="text-center mt-8">
 
-                                            <option value="Others">Others</option>
+                        <button onClick={() => setAdminOpen(true)} className="admin-button">Manage Zonals (Admin)</button>
 
-                                        </select>
+                    </div>
 
-                                        {errors.gender && <p className="error-text">{errors.gender}</p>}
+                </div>
 
-                                    </div>
+            </div>
 
-                                    <InputField label="Email Address*" type="email" placeholder="you@example.com" error={errors.email} value={email} onChange={(e) => setEmail(e.target.value)} hint="Updates will be shared via this email." />
+            {adminOpen && <AdminModal />}
 
-                                </div>
+            {toastMessage && <Toast message={toastMessage} />}
 
-                            </fieldset>
+            {confirmModal.isOpen && <ConfirmModal />}
 
-                           
+            <style>{`
 
-                            <fieldset className="form-section">
+                @import url('https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700&family=Inter:wght@400;500&display=swap');
 
-                                <legend>Address</legend>
+                body { background-color: #0a0519; }
 
-                                 <textarea value={address} onChange={(e) => setAddress(e.target.value)} placeholder="Enter your full mailing address..." rows={4} />
+                .portal-container {
 
-                            </fieldset>
+                    min-height: 100vh; font-family: 'Inter', sans-serif;
 
-                           
+                    background-image: linear-gradient(rgba(10, 5, 25, 0.85), rgba(10, 5, 25, 0.85)), url('https://i.imgur.com/uVym4G2.jpeg');
 
-                            <fieldset className="form-section">
+                    background-size: cover; background-position: center; background-attachment: fixed;
 
-                                <legend>Zonal Details & Payment</legend>
+                    padding: 2rem 1rem;
 
-                                <div className="grid grid-cols-1 md:grid-cols-2 gap-6 items-start">
+                }
 
-                                    <div className="space-y-6">
+                header h1 { font-family: 'Orbitron', sans-serif; color: #e0e0ff; text-shadow: 0 0 5px #fff, 0 0 10px #fff, 0 0 15px #007bff, 0 0 20px #007bff; }
 
-                                        <div className="input-field">
+                header p { color: #a7a7ff; }
 
-                                            <label>Zonal Address*</label>
+                .form-card {
 
-                                            <select value={selectedZonal} onChange={(e) => setSelectedZonal(e.target.value)} className={errors.zonal ? 'has-error' : ''}>
+                    background-color: rgba(20, 20, 30, 0.8); padding: 2.5rem; border-radius: 1.5rem;
 
-                                                <option value="">-- Select a Zone --</option>
+                    box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.4); border: 1px solid rgba(100, 100, 255, 0.2);
 
-                                                {zonalAddresses.map((zone) => <option key={zone} value={zone}>{zone}</option>)}
+                    backdrop-filter: blur(10px);
 
-                                            </select>
+                }
 
-                                            {errors.zonal && <p className="error-text">{errors.zonal}</p>}
+                .form-section { border-bottom: 1px solid rgba(100, 100, 255, 0.2); padding-bottom: 2rem; margin-bottom: 2rem; }
 
-                                        </div>
+                .form-card > fieldset:last-of-type { border-bottom: none; margin-bottom: 0; }
 
-                                        {currentZonalQR && (
+                legend { font-size: 1.25rem; font-weight: 700; font-family: 'Orbitron', sans-serif; color: #e0e0ff; margin-bottom: 1.5rem; }
 
-                                            <div className="input-field">
+                .input-field label { display: block; font-weight: 500; color: #d1d5db; margin-bottom: 0.5rem; }
 
-                                                <label>Upload Payment Proof*</label>
+                input, select, textarea {
 
-                                                <input id="payment-proof-input" type="file" accept="image/*" onChange={(e) => handlePaymentProofUpload(e.target.files[0])} className={errors.paymentProof ? 'has-error' : ''} />
+                    width: 100%; padding: 0.75rem 1rem; border-radius: 0.5rem;
 
-                                                {errors.paymentProof && <p className="error-text">{errors.paymentProof}</p>}
+                    border: 1px solid rgba(100, 100, 255, 0.3); background-color: rgba(10, 5, 25, 0.5);
 
-                                            </div>
+                    transition: all 0.2s ease-in-out; color: #e0e0ff;
 
-                                        )}
+                }
 
-                                    </div>
+                input:focus, select:focus, textarea:focus { outline: 2px solid transparent; outline-offset: 2px; border-color: #7c3aed; box-shadow: 0 0 0 2px rgba(124, 58, 237, 0.5); }
 
-                                    <div className="qr-container">
+                input[type="file"] { padding: 0.5rem; }
 
-                                        {currentZonalQR ? (
+                .error-text { color: #f87171; font-size: 0.875rem; margin-top: 0.25rem; }
 
-                                            <>
+                .has-error { border-color: #f87171 !important; }
 
-                                                <img src={currentZonalQR} alt="Zonal QR Code" className="qr-code"/>
+                .hint-text { color: #9ca3af; font-size: 0.75rem; margin-top: 0.25rem; }
 
-                                                <p>Scan to pay for {selectedZonal}</p>
+                .qr-container { display: flex; flex-direction: column; align-items: center; justify-content: center; border: 2px dashed rgba(100, 100, 255, 0.3); border-radius: 1rem; padding: 1rem; min-height: 250px; text-align: center; color: #9ca3af; }
 
-                                            </>
+                .qr-code { width: 170px; height: 170px; object-fit: contain; border-radius: 0.5rem; background: white; padding: 5px; }
 
-                                        ) : (
+                .qr-container p { font-weight: 500; margin-top: 1rem; color: #d1d5db; }
 
-                                            <div className="qr-placeholder">{selectedZonal ? 'QR code not available.' : 'Select a zone to see QR code.'}</div>
+                .form-footer { display: flex; justify-content: flex-end; padding-top: 1rem; }
 
-                                        )}
+                .submit-button {
 
-                                    </div>
+                    background: linear-gradient(90deg, #7c3aed, #4f46e5); color: white;
 
-                                </div>
+                    font-family: 'Orbitron', sans-serif; font-weight: 700;
 
-                            </fieldset>
+                    padding: 0.875rem 2rem; border-radius: 0.5rem; border: none;
 
+                    box-shadow: 0 0 20px rgba(124, 58, 237, 0.5); transition: all 0.2s ease-in-out;
 
+                }
 
-                            <div className="form-footer">
+                .submit-button:hover { transform: translateY(-3px) scale(1.05); box-shadow: 0 0 30px rgba(124, 58, 237, 0.8); }
 
-                                 <button type="submit" disabled={isLoading} className="submit-button">{isLoading ? "Submitting..." : "Submit Registration"}</button>
+                .submit-button:disabled { background: #374151; cursor: wait; box-shadow: none; }
 
-                            </div>
+                .admin-button { background-color: rgba(30, 30, 50, 0.5); color: white; border: 1px solid rgba(100, 100, 255, 0.3); padding: 0.5rem 1rem; border-radius: 0.5rem; font-weight: 500; transition: all 0.2s; }
 
-                        </form>
+                .admin-button:hover { background-color: rgba(50, 50, 70, 0.8); }
 
-                    </main>
+                @keyframes fade-in { from { opacity: 0; } to { opacity: 1; } } .animate-fade-in { animation: fade-in 0.2s ease-out; }
 
+                @keyframes slide-in { from { transform: translateX(100%); opacity: 0; } to { transform: translateX(0); opacity: 1; } } .animate-slide-in { animation: slide-in 0.3s ease-out forwards; }
 
+            `}</style>
 
-                     <div className="text-center mt-8">
+        </>
 
-                        <button onClick={() => setAdminOpen(true)} className="admin-button">Manage Zonals (Admin)</button>
+    );
 
-                    </div>
+    function AdminModal() {
 
-                </div>
+        return (
 
-            </div>
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 animate-fade-in">
 
+                <div className="bg-slate-50 rounded-xl max-w-4xl w-full max-h-[90vh] flex flex-col p-6 shadow-2xl">
 
+                    <div className="flex justify-between items-center mb-4 pb-4 border-b">
 
-            {adminOpen && <AdminModal />}
+                        <h2 className="text-xl font-bold">Manage Zonals</h2>
 
-            {toastMessage && <Toast message={toastMessage} />}
+                        <button onClick={() => { setAdminOpen(false); openAddZoneModal(); }} className="p-1 rounded-full hover:bg-slate-200"><IconX /></button>
 
-            {confirmModal.isOpen && <ConfirmModal />}
+                    </div>
 
+                    <div className="grid md:grid-cols-2 gap-6 overflow-hidden flex-1">
 
+                        <div className="flex flex-col">
 
-            <style>{`
+                            <h3 className="font-semibold mb-2">Existing Zonals</h3>
 
-                @import url('https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700&family=Inter:wght@400;500&display=swap');
+                            <div className="space-y-2 overflow-y-auto pr-2 flex-1">
 
-                body { background-color: #0a0519; }
+                                {zonals.map((z) => (
 
-                .portal-container {
+                                    <div key={z.id} className="flex items-center justify-between border rounded-lg p-3 bg-white shadow-sm">
 
-                    min-height: 100vh; font-family: 'Inter', sans-serif;
+                                        <div className="flex items-center gap-3">
 
-                    background-image: linear-gradient(rgba(10, 5, 25, 0.85), rgba(10, 5, 25, 0.85)), url('https://i.imgur.com/uVym4G2.jpeg');
+                                            <div className="w-12 h-12 flex-shrink-0 flex items-center justify-center border rounded-md bg-slate-100 text-slate-500 text-xs">
 
-                    background-size: cover; background-position: center; background-attachment: fixed;
+                                                {z.qr ? <img src={z.qr} alt="qr" className="w-full h-full object-contain rounded-md" /> : "No QR"}
 
-                    padding: 2rem 1rem;
+                                            </div>
 
-                }
+                                            <div className="font-medium truncate">{z.name}</div>
 
-                header h1 { font-family: 'Orbitron', sans-serif; color: #e0e0ff; text-shadow: 0 0 5px #fff, 0 0 10px #fff, 0 0 15px #007bff, 0 0 20px #007bff; }
+                                        </div>
 
-                header p { color: #a7a7ff; }
+                                        <div className="flex gap-2">
 
-                .form-card {
+                                            <button onClick={() => openEditZoneModal(z)} className="p-2 rounded border hover:bg-slate-100" title="Edit"><IconPencil /></button>
 
-                    background-color: rgba(20, 20, 30, 0.8); padding: 2.5rem; border-radius: 1.5rem;
+                                            <button onClick={() => handleDeleteZone(z.id)} className="p-2 rounded border hover:bg-red-50 text-red-600" title="Delete"><IconTrash /></button>
 
-                    box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.4); border: 1px solid rgba(100, 100, 255, 0.2);
+                                        </div>
 
-                    backdrop-filter: blur(10px);
+                                    </div>
 
-                }
+                                ))}
 
-                .form-section { border-bottom: 1px solid rgba(100, 100, 255, 0.2); padding-bottom: 2rem; margin-bottom: 2rem; }
+                            </div>
 
-                .form-card > fieldset:last-of-type { border-bottom: none; margin-bottom: 0; }
+                        </div>
 
-                legend { font-size: 1.25rem; font-weight: 700; font-family: 'Orbitron', sans-serif; color: #e0e0ff; margin-bottom: 1.5rem; }
+                        <div className="bg-white p-4 rounded-lg border flex flex-col">
 
-                .input-field label { display: block; font-weight: 500; color: #d1d5db; margin-bottom: 0.5rem; }
+                            <h3 className="font-semibold mb-2 flex items-center gap-2">
 
-                input, select, textarea {
+                                {editingZone ? <IconPencil /> : <IconPlus />}
 
-                    width: 100%; padding: 0.75rem 1rem; border-radius: 0.5rem;
+                                {editingZone ? `Editing: ${editingZone.name}` : 'Add New Zonal'}
 
-                    border: 1px solid rgba(100, 100, 255, 0.3); background-color: rgba(10, 5, 25, 0.5);
+                            </h3>
 
-                    transition: all 0.2s ease-in-out; color: #e0e0ff;
+                            <div className="space-y-4 mt-2">
 
-                }
+                                <InputField label="Zonal Name (City)" value={zoneNameInput} onChange={(e) => setZoneNameInput(e.target.value)} />
 
-                input:focus, select:focus, textarea:focus { outline: 2px solid transparent; outline-offset: 2px; border-color: #7c3aed; box-shadow: 0 0 0 2px rgba(124, 58, 237, 0.5); }
+                                <div>
 
-                input[type="file"] { padding: 0.5rem; }
+                                    <label className="block text-sm font-medium text-slate-700 mb-1">Payment QR Image</label>
 
-                .error-text { color: #f87171; font-size: 0.875rem; margin-top: 0.25rem; }
+                                    <input type="file" accept="image/*" onChange={(e) => handleQRUpload(e.target.files[0])} className="text-sm file:mr-4 file:py-2 file:px-4 file:rounded-full file:border-0 file:text-sm file:font-semibold file:bg-indigo-50 file:text-indigo-700 hover:file:bg-indigo-100" />
 
-                .has-error { border-color: #f87171 !important; }
+                                    {zoneQRPreview && <img src={zoneQRPreview} alt="preview" className="w-36 h-36 object-contain border rounded-lg mt-3" />}
 
-                .hint-text { color: #9ca3af; font-size: 0.75rem; margin-top: 0.25rem; }
+                                </div>
 
-                .qr-container { display: flex; flex-direction: column; align-items: center; justify-content: center; border: 2px dashed rgba(100, 100, 255, 0.3); border-radius: 1rem; padding: 1rem; min-height: 250px; text-align: center; color: #9ca3af; }
+                                <div className="flex gap-2 pt-2">
 
-                .qr-code { width: 170px; height: 170px; object-fit: contain; border-radius: 0.5rem; background: white; padding: 5px; }
+                                    <button onClick={saveZone} disabled={isLoading} className="px-4 py-2 bg-indigo-600 text-white rounded-lg font-semibold hover:bg-indigo-700 disabled:bg-indigo-300">{isLoading ? "Saving..." : "Save Zonal"}</button>
 
-                .qr-container p { font-weight: 500; margin-top: 1rem; color: #d1d5db; }
+                                    <button onClick={openAddZoneModal} className="px-4 py-2 border rounded-lg font-semibold hover:bg-slate-100">Cancel</button>
 
-                .form-footer { display: flex; justify-content: flex-end; padding-top: 1rem; }
+                                </div>
 
-                .submit-button {
+                            </div>
 
-                    background: linear-gradient(90deg, #7c3aed, #4f46e5); color: white;
+                        </div>
 
-                    font-family: 'Orbitron', sans-serif; font-weight: 700;
+                    </div>
 
-                    padding: 0.875rem 2rem; border-radius: 0.5rem; border: none;
+                </div>
 
-                    box-shadow: 0 0 20px rgba(124, 58, 237, 0.5); transition: all 0.2s ease-in-out;
+            </div>
 
-                }
+        );
 
-                .submit-button:hover { transform: translateY(-3px) scale(1.05); box-shadow: 0 0 30px rgba(124, 58, 237, 0.8); }
+    }
 
-                .submit-button:disabled { background: #374151; cursor: wait; box-shadow: none; }
+    function Toast({ message }) {
 
-                .admin-button { background-color: rgba(30, 30, 50, 0.5); color: white; border: 1px solid rgba(100, 100, 255, 0.3); padding: 0.5rem 1rem; border-radius: 0.5rem; font-weight: 500; transition: all 0.2s; }
+        return <div className="fixed top-5 right-5 z-50 bg-slate-900 text-white px-6 py-3 rounded-lg shadow-2xl animate-slide-in">{message}</div>
 
-                .admin-button:hover { background-color: rgba(50, 50, 70, 0.8); }
+    }
 
-                @keyframes fade-in { from { opacity: 0; } to { opacity: 1; } } .animate-fade-in { animation: fade-in 0.2s ease-out; }
+    function ConfirmModal() {
 
-                @keyframes slide-in { from { transform: translateX(100%); opacity: 0; } to { transform: translateX(0); opacity: 1; } } .animate-slide-in { animation: slide-in 0.3s ease-out forwards; }
+        return (
 
-            `}</style>
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 animate-fade-in">
 
-        </>
+                <div className="bg-white rounded-xl max-w-sm w-full p-6 shadow-xl">
 
-    );
+                    <h3 className="text-lg font-bold">{confirmModal.title}</h3>
 
+                    <p className="text-slate-600 mt-2 text-sm">{confirmModal.message}</p>
 
+                    <div className="flex justify-end gap-3 mt-6">
 
-    function AdminModal() {
+                        <button onClick={() => setConfirmModal({ isOpen: false })} className="px-4 py-2 border rounded-lg font-semibold hover:bg-slate-100">Cancel</button>
 
-        return (
+                        <button onClick={confirmModal.onConfirm} className="px-4 py-2 bg-red-600 text-white rounded-lg font-semibold hover:bg-red-700">Confirm</button>
 
-            <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 animate-fade-in">
+                    </div>
 
-                <div className="bg-slate-50 rounded-xl max-w-4xl w-full max-h-[90vh] flex flex-col p-6 shadow-2xl">
+                </div>
 
-                    <div className="flex justify-between items-center mb-4 pb-4 border-b">
+            </div>
 
-                        <h2 className="text-xl font-bold">Manage Zonals</h2>
+        );
 
-                        <button onClick={() => { setAdminOpen(false); openAddZoneModal(); }} className="p-1 rounded-full hover:bg-slate-200"><IconX /></button>
-
-                    </div>
-
-                    <div className="grid md:grid-cols-2 gap-6 overflow-hidden flex-1">
-
-                        <div className="flex flex-col">
-
-                            <h3 className="font-semibold mb-2">Existing Zonals</h3>
-
-                            <div className="space-y-2 overflow-y-auto pr-2 flex-1">
-
-                                {zonals.map((z) => (
-
-                                    <div key={z.id} className="flex items-center justify-between border rounded-lg p-3 bg-white shadow-sm">
-
-                                        <div className="flex items-center gap-3">
-
-                                            <div className="w-12 h-12 flex-shrink-0 flex items-center justify-center border rounded-md bg-slate-100 text-slate-500 text-xs">
-
-                                                {z.qr ? <img src={z.qr} alt="qr" className="w-full h-full object-contain rounded-md" /> : "No QR"}
-
-                                            </div>
-
-                                            <div className="font-medium truncate">{z.name}</div>
-
-                                        </div>
-
-                                        <div className="flex gap-2">
-
-                                            <button onClick={() => openEditZoneModal(z)} className="p-2 rounded border hover:bg-slate-100" title="Edit"><IconPencil /></button>
-
-                                            <button onClick={() => handleDeleteZone(z.id)} className="p-2 rounded border hover:bg-red-50 text-red-600" title="Delete"><IconTrash /></button>
-
-                                        </div>
-
-                                    </div>
-
-                                ))}
-
-                            </div>
-
-                        </div>
-
-                        <div className="bg-white p-4 rounded-lg border flex flex-col">
-
-                            <h3 className="font-semibold mb-2 flex items-center gap-2">
-
-                                {editingZone ? <IconPencil /> : <IconPlus />}
-
-                                {editingZone ? `Editing: ${editingZone.name}` : 'Add New Zonal'}
-
-                            </h3>
-
-                            <div className="space-y-4 mt-2">
-
-                                <InputField label="Zonal Name (City)" value={zoneNameInput} onChange={(e) => setZoneNameInput(e.target.value)} />
-
-                                <div>
-
-                                    <label className="block text-sm font-medium text-slate-700 mb-1">Payment QR Image</label>
-
-                                    <input type="file" accept="image/*" onChange={(e) => handleQRUpload(e.target.files[0])} className="text-sm file:mr-4 file:py-2 file:px-4 file:rounded-full file:border-0 file:text-sm file:font-semibold file:bg-indigo-50 file:text-indigo-700 hover:file:bg-indigo-100" />
-
-                                    {zoneQRPreview && <img src={zoneQRPreview} alt="preview" className="w-36 h-36 object-contain border rounded-lg mt-3" />}
-
-                                </div>
-
-                                <div className="flex gap-2 pt-2">
-
-                                    <button onClick={saveZone} disabled={isLoading} className="px-4 py-2 bg-indigo-600 text-white rounded-lg font-semibold hover:bg-indigo-700 disabled:bg-indigo-300">{isLoading ? "Saving..." : "Save Zonal"}</button>
-
-                                    <button onClick={openAddZoneModal} className="px-4 py-2 border rounded-lg font-semibold hover:bg-slate-100">Cancel</button>
-
-                                </div>
-
-                            </div>
-
-                        </div>
-
-                    </div>
-
-                </div>
-
-            </div>
-
-        );
-
-    }
-
-   
-
-    function Toast({ message }) {
-
-        return <div className="fixed top-5 right-5 z-50 bg-slate-900 text-white px-6 py-3 rounded-lg shadow-2xl animate-slide-in">{message}</div>
-
-    }
-
-
-
-    function ConfirmModal() {
-
-        return (
-
-            <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 animate-fade-in">
-
-                <div className="bg-white rounded-xl max-w-sm w-full p-6 shadow-xl">
-
-                    <h3 className="text-lg font-bold">{confirmModal.title}</h3>
-
-                    <p className="text-slate-600 mt-2 text-sm">{confirmModal.message}</p>
-
-                    <div className="flex justify-end gap-3 mt-6">
-
-                        <button onClick={() => setConfirmModal({ isOpen: false })} className="px-4 py-2 border rounded-lg font-semibold hover:bg-slate-100">Cancel</button>
-
-                        <button onClick={confirmModal.onConfirm} className="px-4 py-2 bg-red-600 text-white rounded-lg font-semibold hover:bg-red-700">Confirm</button>
-
-                    </div>
-
-                </div>
-
-            </div>
-
-        );
-
-    }
+    }
 
 }
 
-
-
 const InputField = ({ label, type = "text", placeholder, value, onChange, error, hint }) => (
 
-    <div className="input-field">
+    <div className="input-field">
 
-        <label>{label}</label>
+        <label>{label}</label>
 
-        <input type={type} placeholder={placeholder || label.replace('*', '')} value={value} onChange={onChange} className={error ? 'has-error' : ''} />
+        <input type={type} placeholder={placeholder || label.replace('*', '')} value={value} onChange={onChange} className={error ? 'has-error' : ''} />
 
-        {error && <p className="error-text">{error}</p>}
+        {error && <p className="error-text">{error}</p>}
 
-        {hint && !error && <p className="hint-text">{hint}</p>}
+        {hint && !error && <p className="hint-text">{hint}</p>}
 
-    </div>
+    </div>
 
-);            
+);
