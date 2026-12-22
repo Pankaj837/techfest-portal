@@ -6,7 +6,7 @@ import React from "react";
 
 import { initializeApp } from "firebase/app";
 
-import { getAuth, signInAnonymously, onAuthStateChanged } from "firebase/auth";
+import { getAuth, signInAnonymously, onAuthStateChanged, signInWithEmailAndPassword, signOut } from "firebase/auth";
 
 import {
 
@@ -15,6 +15,7 @@ import {
     collection,
 
     doc,
+    getDoc,
 
     onSnapshot,
 
@@ -104,6 +105,20 @@ export default function TechFestPortal() {
 
     const [adminOpen, setAdminOpen] = React.useState(false);
 
+    // --- Sign-in: visitors are anonymous; organisers sign in with email and password ---
+
+    const [auth, setAuth] = React.useState(null);
+
+    const [user, setUser] = React.useState(null);
+
+    const [isAdmin, setIsAdmin] = React.useState(false);
+
+    const [adminEmail, setAdminEmail] = React.useState("");
+
+    const [adminPassword, setAdminPassword] = React.useState("");
+
+    const [adminError, setAdminError] = React.useState("");
+
     const [editingZone, setEditingZone] = React.useState(null);
 
     const [zoneNameInput, setZoneNameInput] = React.useState("");
@@ -150,13 +165,27 @@ export default function TechFestPortal() {
 
             setStorage(storageInstance);
 
-            onAuthStateChanged(auth, (currentUser) => {
+            setAuth(auth);
 
-                if (currentUser) setIsFirebaseReady(true);
-
+            // Organisers are the users listed in /admins (see firestore.rules); everyone else is an anonymous visitor.
+            onAuthStateChanged(auth, async (currentUser) => {
+                if (!currentUser) {
+                    signInAnonymously(auth).catch((error) => console.error("Anonymous sign-in failed:", error));
+                    return;
+                }
+                setUser(currentUser);
+                setIsFirebaseReady(true);
+                if (currentUser.isAnonymous) {
+                    setIsAdmin(false);
+                    return;
+                }
+                try {
+                    const entry = await getDoc(doc(firestore, "admins", currentUser.uid));
+                    setIsAdmin(entry.exists());
+                } catch {
+                    setIsAdmin(false);
+                }
             });
-
-            signInAnonymously(auth);
 
         } catch (error) { console.error("Error initializing Firebase:", error); }
 
@@ -264,11 +293,15 @@ export default function TechFestPortal() {
 
         try {
 
-            const proofRef = ref(storage, `payment_proofs/${Date.now()}-${paymentProof.name}`);
-
-            await uploadBytes(proofRef, paymentProof);
-
-            const paymentProofUrl = await getDownloadURL(proofRef);
+            if (!user) {
+                showToast("Still connecting, please try again in a moment.");
+                return;
+            }
+            // Proofs go into the visitor's own folder and only organisers can read them (storage.rules),
+            // so the registration stores the file's path, not a public download link.
+            const safeName = paymentProof.name.replace(/[^A-Za-z0-9._-]/g, "_").slice(-100);
+            const proofRef = ref(storage, `payment_proofs/${user.uid}/${Date.now()}-${safeName}`);
+            await uploadBytes(proofRef, paymentProof, { contentType: paymentProof.type });
 
             await addDoc(collection(db, "registrations"), {
 
@@ -276,7 +309,7 @@ export default function TechFestPortal() {
 
                 phone, gender, email, address: address.trim(), zonalAddress: selectedZonal,
 
-                paymentProofUrl,
+                paymentProofPath: proofRef.fullPath, uid: user.uid,
 
                 createdAt: serverTimestamp(),
 
@@ -400,6 +433,26 @@ export default function TechFestPortal() {
 
         });
 
+    };
+
+    const adminSignIn = async (e) => {
+        e.preventDefault();
+        setAdminError("");
+        setIsLoading(true);
+        try {
+            await signInWithEmailAndPassword(auth, adminEmail.trim(), adminPassword);
+            setAdminPassword("");
+        } catch {
+            setAdminError("Sign-in failed. Check the email and password.");
+        } finally {
+            setIsLoading(false);
+        }
+    };
+
+    const adminSignOut = async () => {
+        setAdminOpen(false);
+        setIsAdmin(false);
+        await signOut(auth); // onAuthStateChanged then signs the visitor in anonymously again
     };
 
     const handleQRUpload = (file) => {
@@ -578,7 +631,7 @@ export default function TechFestPortal() {
 
             </div>
 
-            {adminOpen && <AdminModal />}
+            {adminOpen && renderAdminModal()}
 
             {toastMessage && <Toast message={toastMessage} />}
 
@@ -594,7 +647,7 @@ export default function TechFestPortal() {
 
                     min-height: 100vh; font-family: 'Inter', sans-serif;
 
-                    background-image: linear-gradient(rgba(10, 5, 25, 0.85), rgba(10, 5, 25, 0.85)), url('https://i.imgur.com/uVym4G2.jpeg');
+                    background-image: radial-gradient(circle at 50% 0%, #1d1240, #0a0519 70%);
 
                     background-size: cover; background-position: center; background-attachment: fixed;
 
@@ -638,6 +691,9 @@ export default function TechFestPortal() {
 
                 input[type="file"] { padding: 0.5rem; }
 
+                .light-panel { color: #0f172a; color-scheme: light; }
+                .light-panel .input-field label { color: #334155; }
+                .light-panel input { color: #0f172a; background-color: white; border-color: #cbd5e1; }
                 .error-text { color: #f87171; font-size: 0.875rem; margin-top: 0.25rem; }
 
                 .has-error { border-color: #f87171 !important; }
@@ -682,17 +738,23 @@ export default function TechFestPortal() {
 
     );
 
-    function AdminModal() {
+    // Called as a function, not used as <Component />: a component defined inside App would be a new type on every
+    // render, so React would remount it and the text fields would lose focus after each key press.
+    function renderAdminModal() {
+
+        if (!isAdmin) return renderAdminSignIn();
 
         return (
 
             <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 animate-fade-in">
 
-                <div className="bg-slate-50 rounded-xl max-w-4xl w-full max-h-[90vh] flex flex-col p-6 shadow-2xl">
+                <div className="light-panel bg-slate-50 rounded-xl max-w-4xl w-full max-h-[90vh] flex flex-col p-6 shadow-2xl">
 
                     <div className="flex justify-between items-center mb-4 pb-4 border-b">
 
                         <h2 className="text-xl font-bold">Manage Zonals</h2>
+
+                        <button onClick={adminSignOut} className="ml-auto mr-2 px-3 py-1 text-sm border rounded-lg hover:bg-slate-200">Sign out</button>
 
                         <button onClick={() => { setAdminOpen(false); openAddZoneModal(); }} className="p-1 rounded-full hover:bg-slate-200"><IconX /></button>
 
@@ -784,6 +846,33 @@ export default function TechFestPortal() {
 
     }
 
+    function renderAdminSignIn() {
+        const signedInButNotAdmin = user && !user.isAnonymous;
+        return (
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 animate-fade-in">
+                <div className="light-panel bg-white rounded-xl max-w-sm w-full p-6 shadow-xl">
+                    <div className="flex justify-between items-center mb-4">
+                        <h2 className="text-lg font-bold">Organiser sign-in</h2>
+                        <button onClick={() => setAdminOpen(false)} className="p-1 rounded-full hover:bg-slate-200"><IconX /></button>
+                    </div>
+                    {signedInButNotAdmin ? (
+                        <div className="space-y-4">
+                            <p className="text-sm text-slate-600">{user.email} is not an organiser account.</p>
+                            <button onClick={adminSignOut} className="px-4 py-2 border rounded-lg font-semibold hover:bg-slate-100">Sign out</button>
+                        </div>
+                    ) : (
+                        <form onSubmit={adminSignIn} className="space-y-4">
+                            <InputField label="Email" type="email" value={adminEmail} onChange={(e) => setAdminEmail(e.target.value)} />
+                            <InputField label="Password" type="password" value={adminPassword} onChange={(e) => setAdminPassword(e.target.value)} />
+                            {adminError && <p className="error-text">{adminError}</p>}
+                            <button type="submit" disabled={isLoading || !auth} className="px-4 py-2 bg-indigo-600 text-white rounded-lg font-semibold hover:bg-indigo-700 disabled:bg-indigo-300">{isLoading ? "Signing in..." : "Sign in"}</button>
+                        </form>
+                    )}
+                </div>
+            </div>
+        );
+    }
+
     function Toast({ message }) {
 
         return <div className="fixed top-5 right-5 z-50 bg-slate-900 text-white px-6 py-3 rounded-lg shadow-2xl animate-slide-in">{message}</div>
@@ -796,7 +885,7 @@ export default function TechFestPortal() {
 
             <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 animate-fade-in">
 
-                <div className="bg-white rounded-xl max-w-sm w-full p-6 shadow-xl">
+                <div className="light-panel bg-white rounded-xl max-w-sm w-full p-6 shadow-xl">
 
                     <h3 className="text-lg font-bold">{confirmModal.title}</h3>
 

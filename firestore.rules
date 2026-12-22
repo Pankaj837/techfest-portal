@@ -1,0 +1,65 @@
+rules_version = '2';
+
+// Who can do what:
+// - anyone may read the list of zonals (the registration form needs it);
+// - a signed-in visitor (anonymous sign-in is enough) may create one registration with valid fields,
+//   but nobody except organisers can read, change or delete registrations;
+// - organisers are the users whose uid has a document in /admins. Those documents are added by hand
+//   in the Firebase console; nobody can create them from the app.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function isAdmin() {
+      return signedIn() && exists(/databases/$(database)/documents/admins/$(request.auth.uid));
+    }
+
+    function shortString(v, maxLen) {
+      return v is string && v.size() <= maxLen;
+    }
+
+    function validZonal(d) {
+      return d.keys().hasOnly(['name', 'qr'])
+        && d.name is string && d.name.size() > 0 && d.name.size() <= 60
+        && (!('qr' in d) || d.qr == null || shortString(d.qr, 2048));
+    }
+
+    function validRegistration(d) {
+      return d.keys().hasAll(['firstName', 'lastName', 'phone', 'gender', 'email', 'zonalAddress',
+                              'paymentProofPath', 'uid', 'createdAt'])
+        && d.keys().hasOnly(['firstName', 'middleName', 'lastName', 'phone', 'gender', 'email', 'address',
+                             'zonalAddress', 'paymentProofPath', 'uid', 'createdAt'])
+        && shortString(d.firstName, 50) && d.firstName.size() > 0
+        && (!('middleName' in d) || shortString(d.middleName, 50))
+        && shortString(d.lastName, 50) && d.lastName.size() > 0
+        && d.phone is string && d.phone.matches('[0-9]{10}')
+        && shortString(d.gender, 20) && d.gender.size() > 0
+        && shortString(d.email, 254) && d.email.matches('[^@ ]+@[^@ ]+[.][^@ ]+')
+        && (!('address' in d) || shortString(d.address, 500))
+        && shortString(d.zonalAddress, 60) && d.zonalAddress.size() > 0
+        && d.uid == request.auth.uid
+        && shortString(d.paymentProofPath, 300)
+        && d.paymentProofPath.matches('payment_proofs/' + request.auth.uid + '/[^/]+')
+        && d.createdAt == request.time;
+    }
+
+    match /zonals/{zonalId} {
+      allow read: if true;
+      allow create, update: if isAdmin() && validZonal(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    match /registrations/{registrationId} {
+      allow create: if signedIn() && validRegistration(request.resource.data);
+      allow read, update, delete: if isAdmin();
+    }
+
+    match /admins/{uid} {
+      // the app reads its own entry to decide whether to show the admin panel
+      allow get: if signedIn() && request.auth.uid == uid;
+      allow list, write: if false;
+    }
+  }
+}
