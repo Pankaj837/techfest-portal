@@ -41,7 +41,9 @@ to fake; the UTR on the statement is the real check.
 
 Visitors are signed in anonymously and can only submit registrations. Organisers sign in with email and password
 through the "Manage Zonals" button, and only organisers can change zonals or see registrations, screenshots and
-UTRs; they can change a registration's status but nothing else in it. The rules that enforce this are in
+UTRs; they can change a registration's status but nothing else in it. The rules check each registration's
+fields, but not that its zonal exists or has a payment QR code; only the form checks that. The rules that
+enforce all this are in
 `firestore.rules`, and `tests/rules.test.js` checks them on the Firebase emulator (`npm run test:rules`, needs
 Java; CI runs it on every push).
 
