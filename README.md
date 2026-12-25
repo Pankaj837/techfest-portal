@@ -33,9 +33,11 @@ To register they then give:
 - the 12-digit UPI transaction ID (UTR) from their payment app. Each UTR can be used for one registration only,
   so the same payment cannot be submitted twice.
 
-Every registration starts as "pending". Organisers open it in the admin panel, look at the screenshot, find the
-UTR in the bank account's statement and mark the registration verified or rejected. A screenshot alone is easy
-to fake; the UTR on the statement is the real check.
+Every registration starts as "pending". Organisers open it in the organiser panel's Registrations tab, look at
+the screenshot, find the UTR in the bank account's statement and mark the registration verified or rejected. A
+screenshot alone is easy to fake; the UTR on the statement is the real check. The tab can search by name, phone,
+email or UTR, filter by status and zonal, and download the registrations it shows as a CSV file for a
+spreadsheet (format the UTR column as a number to see all 12 digits in Excel).
 
 ## Security
 
@@ -57,11 +59,39 @@ npx firebase-tools login
 npx firebase-tools deploy --only firestore:rules --project <your-project-id>
 ```
 
+## Publish the site (free)
+
+The site is served by Firebase Hosting, which is included in the free Spark plan. `firebase.json` holds the
+Hosting settings (the `dist/` folder, a rewrite so every path opens the app, caching and security headers) and
+`.firebaserc` names the project. Build and deploy:
+
+```
+npm run build
+npx firebase-tools login
+npx firebase-tools deploy --only hosting --project techfest-portal
+```
+
+The site is then live at https://techfest-portal.web.app and https://techfest-portal.firebaseapp.com. Run the
+same commands again to publish a new version.
+
+To try the built site locally first (no login needed), build it, start the Hosting emulator and open
+http://127.0.0.1:5000:
+
+```
+npm run build
+npx --yes firebase-tools@16.0.1 emulators:start --only hosting --project demo-techfest
+```
+
 ## Free plan limits
 
 The Spark plan cannot be charged; if a daily limit is reached, the app stops working until the next day. The
 limits that matter here are 1 GiB of stored data (a screenshot is kept under about 450 KB, so several thousand
 registrations fit), 20,000 writes and 50,000 reads a day.
+
+Hosting on the Spark plan includes 10 GB of storage for the site's files and 360 MB of data transfer a day (the
+Hosting documentation gives the transfer limit as 10 GB a month). A first visit downloads about 250 KB from
+Hosting (compressed) and later visits use the browser's cache, so this covers well over a thousand new visitors a
+day; payment screenshots and QR codes come from Firestore, not from Hosting.
 
 ## Files
 
@@ -70,6 +100,8 @@ src/App.jsx           the app: registration form, zonal list, organiser panel, m
 src/image.js          shrinks a screenshot or QR image to a small JPEG before it is saved
 src/main.jsx          entry point
 firestore.rules       who may read and write what
+firebase.json         Firestore rules, Hosting and emulator settings
+.firebaserc           the Firebase project that deploy uses
 tests/rules.test.js   tests for the rules (Firebase emulator)
 index.html            page shell
 ```

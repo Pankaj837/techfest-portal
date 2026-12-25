@@ -8,7 +8,8 @@
     "build": "vite build",
     "lint": "eslint .",
     "preview": "vite preview",
-    "test:rules": "npx --yes firebase-tools@16.0.1 emulators:exec --only firestore --project demo-techfest \"node --test tests/rules.test.js\""
+    "test:rules": "npx --yes firebase-tools@16.0.1 emulators:exec --only firestore --project demo-techfest \"node --test tests/rules.test.js\"",
+    "test": "node --test tests/csv.test.js"
   },
   "dependencies": {
     "firebase": "^12.3.0",

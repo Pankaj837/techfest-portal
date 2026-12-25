@@ -39,6 +39,8 @@ import {
 
 import { compressImage } from "./image.js";
 
+import { csvFileName, registrationsCsv } from "./csv.js";
+
 // --- Helper: Icon Components (as SVGs) ---
 
 const IconPencil = () => ( <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/><path d="m15 5 4 4"/></svg> );
@@ -136,6 +138,12 @@ export default function TechFestPortal() {
     const [registrationsStatus, setRegistrationsStatus] = React.useState("loading"); // "loading" | "ready" | "error"
 
     const [updatingRegId, setUpdatingRegId] = React.useState(null);
+
+    const [regSearch, setRegSearch] = React.useState("");
+
+    const [regStatusFilter, setRegStatusFilter] = React.useState(""); // "" means all statuses
+
+    const [regZonalFilter, setRegZonalFilter] = React.useState(""); // "" means all zonals
 
     const [proofView, setProofView] = React.useState(null); // { id, name, utr, loading | image | error } while the screenshot modal is open
 
@@ -592,6 +600,7 @@ export default function TechFestPortal() {
         setAdminOpen(false);
         setProofView(null);
         setIsAdmin(false);
+        setRegSearch(""); setRegStatusFilter(""); setRegZonalFilter("");
         await signOut(auth); // onAuthStateChanged then signs the visitor in anonymously again
     };
 
@@ -678,6 +687,37 @@ export default function TechFestPortal() {
 
     };
 
+    // The registrations the organiser's search and filters leave; the list, its count and the CSV all use these.
+    const filteredRegistrations = registrations.filter((r) => (!regStatusFilter || r.status === regStatusFilter)
+        && (!regZonalFilter || r.zonalAddress === regZonalFilter)
+        && matchesSearch(r, regSearch));
+
+    const clearRegistrationFilters = () => { setRegSearch(""); setRegStatusFilter(""); setRegZonalFilter(""); };
+
+    const downloadRegistrationsCsv = () => {
+
+        const blob = new Blob([registrationsCsv(filteredRegistrations)], { type: "text/csv;charset=utf-8" });
+
+        const url = URL.createObjectURL(blob);
+
+        const link = document.createElement("a");
+
+        link.href = url;
+
+        link.download = csvFileName();
+
+        document.body.appendChild(link);
+
+        link.click();
+
+        link.remove();
+
+        setTimeout(() => URL.revokeObjectURL(url), 0);
+
+        showToast(`Downloaded ${filteredRegistrations.length} registration${filteredRegistrations.length === 1 ? "" : "s"}.`);
+
+    };
+
     return (
 
         <>
@@ -704,11 +744,11 @@ export default function TechFestPortal() {
 
                                 <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
 
-                                    <InputField label="First Name*" maxLength={50} error={errors.firstName} value={firstName} onChange={(e) => setFirstName(e.target.value.replace(/[^A-Za-z]/g, ""))} />
+                                    <InputField label="First Name*" autoComplete="given-name" maxLength={50} error={errors.firstName} value={firstName} onChange={(e) => setFirstName(e.target.value.replace(/[^A-Za-z]/g, ""))} />
 
-                                    <InputField label="Middle Name" maxLength={50} value={middleName} onChange={(e) => setMiddleName(e.target.value.replace(/[^A-Za-z]/g, ""))} />
+                                    <InputField label="Middle Name" autoComplete="additional-name" maxLength={50} value={middleName} onChange={(e) => setMiddleName(e.target.value.replace(/[^A-Za-z]/g, ""))} />
 
-                                    <InputField label="Last Name*" maxLength={50} error={errors.lastName} value={lastName} onChange={(e) => setLastName(e.target.value.replace(/[^A-Za-z]/g, ""))} />
+                                    <InputField label="Last Name*" autoComplete="family-name" maxLength={50} error={errors.lastName} value={lastName} onChange={(e) => setLastName(e.target.value.replace(/[^A-Za-z]/g, ""))} />
 
                                 </div>
 
@@ -720,7 +760,7 @@ export default function TechFestPortal() {
 
                                 <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
 
-                                    <InputField label="Phone Number*" placeholder="10-digit mobile" inputMode="numeric" error={errors.phone} value={phone} onChange={(e) => setPhone(e.target.value.replace(/\D/g, "").slice(0, 10))} />
+                                    <InputField label="Phone Number*" placeholder="10-digit mobile" autoComplete="tel-national" inputMode="numeric" maxLength={10} error={errors.phone} value={phone} onChange={(e) => setPhone(e.target.value.replace(/\D/g, "").slice(0, 10))} />
 
                                     <div className="input-field">
 
@@ -744,7 +784,7 @@ export default function TechFestPortal() {
 
                                     </div>
 
-                                    <InputField label="Email Address*" type="email" placeholder="you@example.com" maxLength={254} error={errors.email} value={email} onChange={(e) => setEmail(e.target.value)} hint="Updates will be shared via this email." />
+                                    <InputField label="Email Address*" type="email" placeholder="you@example.com" autoComplete="email" maxLength={254} error={errors.email} value={email} onChange={(e) => setEmail(e.target.value)} hint="Updates will be shared via this email." />
 
                                 </div>
 
@@ -754,7 +794,7 @@ export default function TechFestPortal() {
 
                                 <legend>Address</legend>
 
-                                 <textarea value={address} onChange={(e) => setAddress(e.target.value)} placeholder="Enter your full mailing address..." rows={4} maxLength={MAX_ADDRESS} className={errors.address ? 'has-error' : ''} />
+                                 <textarea value={address} onChange={(e) => setAddress(e.target.value)} placeholder="Enter your full mailing address..." autoComplete="street-address" rows={4} maxLength={MAX_ADDRESS} className={errors.address ? 'has-error' : ''} />
 
                                  {errors.address && <p className="error-text">{errors.address}</p>}
 
@@ -802,7 +842,7 @@ export default function TechFestPortal() {
 
                                         {currentZonalQR && (
 
-                                            <InputField label="UPI Transaction ID (UTR)*" placeholder="12-digit UTR" inputMode="numeric" error={errors.utr} value={utr} onChange={(e) => setUtr(e.target.value.replace(/\D/g, "").slice(0, 12))} hint="The 12-digit UPI transaction ID / UTR shown in your payment app." />
+                                            <InputField label="UPI Transaction ID (UTR)*" placeholder="12-digit UTR" autoComplete="off" inputMode="numeric" maxLength={12} error={errors.utr} value={utr} onChange={(e) => setUtr(e.target.value.replace(/\D/g, "").slice(0, 12))} hint="The 12-digit UPI transaction ID / UTR shown in your payment app." />
 
                                         )}
 
@@ -916,7 +956,7 @@ export default function TechFestPortal() {
 
                 .light-panel { color: #0f172a; color-scheme: light; }
                 .light-panel .input-field label { color: #334155; }
-                .light-panel input { color: #0f172a; background-color: white; border-color: #cbd5e1; }
+                .light-panel input, .light-panel select { color: #0f172a; background-color: white; border-color: #cbd5e1; }
                 .error-text { color: #f87171; font-size: 0.875rem; margin-top: 0.25rem; }
 
                 .has-error { border-color: #f87171 !important; }
@@ -971,7 +1011,7 @@ export default function TechFestPortal() {
 
             <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 animate-fade-in">
 
-                <div className="light-panel bg-slate-50 rounded-xl max-w-6xl w-full max-h-[90vh] flex flex-col p-6 shadow-2xl">
+                <div className="light-panel bg-slate-50 rounded-xl max-w-6xl 2xl:max-w-7xl w-full max-h-[90vh] flex flex-col p-4 md:p-6 shadow-2xl">
 
                     <div className="flex flex-wrap justify-between items-center gap-2 mb-4 pb-4 border-b">
 
@@ -1093,69 +1133,162 @@ export default function TechFestPortal() {
 
         if (registrations.length === 0) return <p className="text-sm text-slate-500">No registrations yet.</p>;
 
+        // Zonals that were renamed or deleted since still appear, so their registrations can be found.
+        const zonalOptions = [...new Set([...zonalAddresses, ...registrations.map((r) => r.zonalAddress)].filter((n) => typeof n === "string" && n))]
+            .sort((a, b) => a.localeCompare(b));
+
+        const shown = filteredRegistrations;
+
+        const pendingCount = registrations.filter((r) => r.status === "pending").length;
+
         return (
 
-            <div className="flex flex-col overflow-hidden flex-1">
+            <div className="flex flex-col overflow-hidden flex-1 min-h-0">
 
-                <p className="text-sm text-slate-500 mb-2">{registrations.length} registration{registrations.length === 1 ? "" : "s"}, newest first. {registrations.filter((r) => r.status === "pending").length} pending.</p>
+                <div className="grid grid-cols-2 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1fr)_auto] gap-2 mb-2">
 
-                <div className="overflow-auto flex-1 border rounded-lg bg-white">
+                    <input type="search" value={regSearch} onChange={(e) => setRegSearch(e.target.value)} placeholder="Search name, phone, email or UTR" aria-label="Search registrations" className="col-span-2 lg:col-span-1" />
 
-                    <table className="min-w-full text-sm">
+                    <select value={regStatusFilter} onChange={(e) => setRegStatusFilter(e.target.value)} aria-label="Filter by status" className="min-w-0">
 
-                        <thead className="bg-slate-100 text-left text-slate-600 sticky top-0">
+                        {STATUS_FILTERS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
 
-                            <tr>
+                    </select>
 
-                                {["Name", "Phone", "Email", "Zonal", "UTR", "Status", "Created", ""].map((h) => <th key={h} className="px-3 py-2 font-semibold whitespace-nowrap">{h}</th>)}
+                    <select value={regZonalFilter} onChange={(e) => setRegZonalFilter(e.target.value)} aria-label="Filter by zonal" className="min-w-0">
 
-                            </tr>
+                        <option value="">All zonals</option>
 
-                        </thead>
+                        {zonalOptions.map((zone) => <option key={zone} value={zone}>{zone}</option>)}
 
-                        <tbody className="divide-y">
+                    </select>
 
-                            {registrations.map((r) => (
+                    <button onClick={downloadRegistrationsCsv} disabled={shown.length === 0} className="col-span-2 lg:col-span-1 px-4 py-2 bg-indigo-600 text-white rounded-lg font-semibold hover:bg-indigo-700 disabled:bg-indigo-300 whitespace-nowrap">Download CSV</button>
 
-                                <tr key={r.id} className="align-top">
+                </div>
 
-                                    <td className="px-3 py-2 font-medium">{fullName(r)}</td>
+                <p className="text-sm text-slate-500 mb-2">{shown.length} of {registrations.length} registration{registrations.length === 1 ? "" : "s"}, newest first. {pendingCount} pending in total.</p>
 
-                                    <td className="px-3 py-2 whitespace-nowrap">{r.phone}</td>
+                {shown.length === 0 ? (
 
-                                    <td className="px-3 py-2 break-all">{r.email}</td>
+                    <div className="border rounded-lg bg-white p-6 text-center text-sm text-slate-600">
 
-                                    <td className="px-3 py-2">{r.zonalAddress}</td>
+                        <p>No registrations match the search and filters.</p>
 
-                                    <td className="px-3 py-2 font-mono whitespace-nowrap">{r.utr}</td>
+                        <button onClick={clearRegistrationFilters} className="mt-3 px-3 py-1 border rounded-lg hover:bg-slate-100">Clear filters</button>
 
-                                    <td className="px-3 py-2"><StatusBadge status={r.status} /></td>
+                    </div>
 
-                                    <td className="px-3 py-2 whitespace-nowrap text-slate-500">{formatTime(r.createdAt)}</td>
+                ) : (
 
-                                    <td className="px-3 py-2">
+                    <>
 
-                                        <div className="flex gap-2 whitespace-nowrap">
+                        {/* Phones get one card per registration, so nothing has to be scrolled sideways. */}
+                        <div className="md:hidden overflow-y-auto flex-1 min-h-0 space-y-2">
 
-                                            <button onClick={() => openProof(r)} className="px-2 py-1 border rounded-lg hover:bg-slate-100">View screenshot</button>
+                            {shown.map((r) => (
 
-                                            <button onClick={() => setRegistrationStatus(r, "verified")} disabled={updatingRegId === r.id || r.status === "verified"} className="px-2 py-1 rounded-lg border border-green-600 text-green-700 hover:bg-green-50 disabled:opacity-40 disabled:hover:bg-transparent">Mark verified</button>
+                                <div key={r.id} className="border rounded-lg bg-white p-3 shadow-sm">
 
-                                            <button onClick={() => setRegistrationStatus(r, "rejected")} disabled={updatingRegId === r.id || r.status === "rejected"} className="px-2 py-1 rounded-lg border border-red-600 text-red-700 hover:bg-red-50 disabled:opacity-40 disabled:hover:bg-transparent">Mark rejected</button>
+                                    <div className="flex items-start justify-between gap-2">
 
-                                        </div>
+                                        <div className="font-medium break-words min-w-0">{fullName(r)}</div>
 
-                                    </td>
+                                        <StatusBadge status={r.status} />
 
-                                </tr>
+                                    </div>
+
+                                    <dl className="mt-2 grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-sm">
+
+                                        {[["Phone", r.phone], ["Email", r.email], ["Zonal", r.zonalAddress], ["UTR", r.utr], ["Created", formatTime(r.createdAt)]].map(([label, value]) => (
+
+                                            <React.Fragment key={label}>
+
+                                                <dt className="text-slate-500">{label}</dt>
+
+                                                <dd className={`break-all ${label === "UTR" ? "font-mono" : ""}`}>{value}</dd>
+
+                                            </React.Fragment>
+
+                                        ))}
+
+                                    </dl>
+
+                                    {renderRegistrationActions(r, "mt-3 flex flex-wrap gap-2")}
+
+                                </div>
 
                             ))}
 
-                        </tbody>
+                        </div>
 
-                    </table>
+                        <div className="hidden md:block overflow-auto flex-1 min-h-0 border rounded-lg bg-white">
 
-                </div>
+                            <table className="min-w-full text-sm">
+
+                                <thead className="bg-slate-100 text-left text-slate-600 sticky top-0">
+
+                                    <tr>
+
+                                        {["Name", "Phone", "Email", "Zonal", "UTR", "Status", "Created", ""].map((h) => <th key={h} className="px-3 py-2 font-semibold whitespace-nowrap">{h}</th>)}
+
+                                    </tr>
+
+                                </thead>
+
+                                <tbody className="divide-y">
+
+                                    {shown.map((r) => (
+
+                                        <tr key={r.id} className="align-top">
+
+                                            <td className="px-3 py-2 font-medium">{fullName(r)}</td>
+
+                                            <td className="px-3 py-2 whitespace-nowrap">{r.phone}</td>
+
+                                            <td className="px-3 py-2 break-all">{r.email}</td>
+
+                                            <td className="px-3 py-2">{r.zonalAddress}</td>
+
+                                            <td className="px-3 py-2 font-mono whitespace-nowrap">{r.utr}</td>
+
+                                            <td className="px-3 py-2"><StatusBadge status={r.status} /></td>
+
+                                            <td className="px-3 py-2 whitespace-nowrap text-slate-500">{formatTime(r.createdAt)}</td>
+
+                                            <td className="px-3 py-2">{renderRegistrationActions(r, "flex gap-2 whitespace-nowrap")}</td>
+
+                                        </tr>
+
+                                    ))}
+
+                                </tbody>
+
+                            </table>
+
+                        </div>
+
+                    </>
+
+                )}
+
+            </div>
+
+        );
+
+    }
+
+    function renderRegistrationActions(r, className) {
+
+        return (
+
+            <div className={className}>
+
+                <button onClick={() => openProof(r)} className="px-2 py-1 border rounded-lg hover:bg-slate-100">View screenshot</button>
+
+                <button onClick={() => setRegistrationStatus(r, "verified")} disabled={updatingRegId === r.id || r.status === "verified"} className="px-2 py-1 rounded-lg border border-green-600 text-green-700 hover:bg-green-50 disabled:opacity-40 disabled:hover:bg-transparent">Mark verified</button>
+
+                <button onClick={() => setRegistrationStatus(r, "rejected")} disabled={updatingRegId === r.id || r.status === "rejected"} className="px-2 py-1 rounded-lg border border-red-600 text-red-700 hover:bg-red-50 disabled:opacity-40 disabled:hover:bg-transparent">Mark rejected</button>
 
             </div>
 
@@ -1219,8 +1352,8 @@ export default function TechFestPortal() {
                         </div>
                     ) : (
                         <form onSubmit={adminSignIn} className="space-y-4">
-                            <InputField label="Email" type="email" value={adminEmail} onChange={(e) => setAdminEmail(e.target.value)} />
-                            <InputField label="Password" type="password" value={adminPassword} onChange={(e) => setAdminPassword(e.target.value)} />
+                            <InputField label="Email" type="email" autoComplete="username" value={adminEmail} onChange={(e) => setAdminEmail(e.target.value)} />
+                            <InputField label="Password" type="password" autoComplete="current-password" value={adminPassword} onChange={(e) => setAdminPassword(e.target.value)} />
                             {adminError && <p className="error-text">{adminError}</p>}
                             <button type="submit" disabled={isLoading || !auth} className="px-4 py-2 bg-indigo-600 text-white rounded-lg font-semibold hover:bg-indigo-700 disabled:bg-indigo-300">{isLoading ? "Signing in..." : "Sign in"}</button>
                         </form>
@@ -1266,13 +1399,13 @@ export default function TechFestPortal() {
 
 }
 
-const InputField = ({ label, type = "text", placeholder, value, onChange, error, hint, maxLength, inputMode }) => (
+const InputField = ({ label, type = "text", placeholder, value, onChange, error, hint, maxLength, inputMode, autoComplete }) => (
 
     <div className="input-field">
 
         <label>{label}</label>
 
-        <input type={type} placeholder={placeholder || label.replace('*', '')} value={value} onChange={onChange} maxLength={maxLength} inputMode={inputMode} className={error ? 'has-error' : ''} />
+        <input type={type} placeholder={placeholder || label.replace('*', '')} value={value} onChange={onChange} maxLength={maxLength} inputMode={inputMode} autoComplete={autoComplete} className={error ? 'has-error' : ''} />
 
         {error && <p className="error-text">{error}</p>}
 
@@ -1283,6 +1416,15 @@ const InputField = ({ label, type = "text", placeholder, value, onChange, error,
 );
 
 const fullName = (r) => [r.firstName, r.middleName, r.lastName].filter(Boolean).join(" ");
+
+// Case-insensitive match of the organiser's search text against the name, phone, email and UTR.
+const matchesSearch = (r, search) => {
+    const needle = search.trim().toLowerCase();
+    if (!needle) return true;
+    return [fullName(r), r.phone, r.email, r.utr].some((field) => typeof field === "string" && field.toLowerCase().includes(needle));
+};
+
+const STATUS_FILTERS = [["", "All statuses"], ["pending", "Pending"], ["verified", "Verified"], ["rejected", "Rejected"]];
 
 // createdAt is a Firestore Timestamp; it is null for a moment while a new registration's server time is pending.
 const formatTime = (timestamp) => (timestamp?.toDate ? timestamp.toDate().toLocaleString() : "");
