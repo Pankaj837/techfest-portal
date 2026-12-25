@@ -2,8 +2,8 @@ rules_version = '2';
 
 // Who can do what:
 // - anyone may read the list of zonals (the registration form needs it);
-// - a signed-in visitor (anonymous sign-in is enough) may create one registration with valid fields,
-//   but nobody except organisers can read, change or delete registrations;
+// - a signed-in visitor (anonymous sign-in is enough) may create registrations with valid fields (the rules
+//   do not limit how many), but nobody except organisers can read, change or delete registrations;
 // - organisers are the users whose uid has a document in /admins. Those documents are added by hand
 //   in the Firebase console; nobody can create them from the app.
 service cloud.firestore {

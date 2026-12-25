@@ -99,6 +99,8 @@ export default function TechFestPortal() {
 
     const [zonals, setZonals] = React.useState([]); // Admin data
 
+    const [zonalsStatus, setZonalsStatus] = React.useState("loading"); // "loading" | "ready" | "error"
+
     const [currentZonalQR, setCurrentZonalQR] = React.useState(null);
 
     // --- UI State (Modals, Toasts) ---
@@ -129,7 +131,18 @@ export default function TechFestPortal() {
 
     const [confirmModal, setConfirmModal] = React.useState({ isOpen: false, title: "", message: "", onConfirm: null });
 
-    const zonalAddresses = ["Delhi", "Mumbai", "Gandhinagar", "Hyderabad", "Nagpur", "Bengaluru", "Bhopal"];
+    // The form's city list is the zonals organisers manage in the admin panel.
+    const zonalAddresses = [...new Set(zonals.map((z) => z.name).filter((n) => typeof n === "string" && n))]
+        .sort((a, b) => a.localeCompare(b));
+
+    // Limits from firestore.rules and storage.rules, checked here so the form explains them.
+    const MAX_ADDRESS = 500;
+
+    const MAX_PROOF_BYTES = 5 * 1024 * 1024;
+
+    const MAX_QR_BYTES = 2 * 1024 * 1024;
+
+    const MAX_ZONAL_NAME = 60;
 
     React.useEffect(() => {
 
@@ -205,7 +218,18 @@ export default function TechFestPortal() {
 
             setZonals(zonalsData);
 
-        }, (error) => console.error("Error fetching zonals:", error));
+            setZonalsStatus("ready");
+
+            // A zonal that was renamed or deleted can no longer be chosen.
+            setSelectedZonal((current) => (zonalsData.some((z) => z.name === current) ? current : ""));
+
+        }, (error) => {
+
+            console.error("Error fetching zonals:", error);
+
+            setZonalsStatus("error");
+
+        });
 
         return () => unsubscribe();
 
@@ -213,13 +237,11 @@ export default function TechFestPortal() {
 
     React.useEffect(() => {
 
-        if (!db || !selectedZonal) {
+        setCurrentZonalQR(undefined); // undefined while loading, so the previous zone's QR is never shown under the new name
 
-            setCurrentZonalQR(null);
+        setPaymentProof(null); // a proof belongs to the zone it was paid for
 
-            return;
-
-        }
+        if (!db || !selectedZonal) return;
 
         const q = query(collection(db, "zonals"), where("name", "==", selectedZonal));
 
@@ -227,7 +249,7 @@ export default function TechFestPortal() {
 
             if (!querySnapshot.empty) {
 
-                setCurrentZonalQR(querySnapshot.docs[0].data().qr);
+                setCurrentZonalQR(querySnapshot.docs[0].data().qr || null);
 
             } else {
 
@@ -255,9 +277,19 @@ export default function TechFestPortal() {
 
         if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) newErr.email = "Enter a valid email address.";
 
+        if (address.trim().length > MAX_ADDRESS) newErr.address = `Address can be at most ${MAX_ADDRESS} characters.`;
+
         if (!selectedZonal) newErr.zonal = "Please select your zonal location.";
 
-        if (!paymentProof) newErr.paymentProof = "Payment proof is required.";
+        else if (currentZonalQR === undefined) newErr.paymentProof = "The payment QR code is still loading. Please try again in a moment.";
+
+        else if (!currentZonalQR) newErr.paymentProof = `Payment for ${selectedZonal} is not open yet (no payment QR code), so you cannot register for it right now.`;
+
+        else if (!paymentProof) newErr.paymentProof = "Payment proof is required.";
+
+        else if (!paymentProof.type.startsWith("image/")) newErr.paymentProof = "Payment proof must be an image file.";
+
+        else if (paymentProof.size >= MAX_PROOF_BYTES) newErr.paymentProof = "Payment proof must be smaller than 5 MB.";
 
         setErrors(newErr);
 
@@ -287,7 +319,13 @@ export default function TechFestPortal() {
 
         e.preventDefault();
 
-        if (!validateAll()) return;
+        if (!validateAll()) {
+
+            showToast("Please fix the highlighted fields.");
+
+            return;
+
+        }
 
         setIsLoading(true);
 
@@ -365,6 +403,14 @@ export default function TechFestPortal() {
 
         if (!nameTrim) return;
 
+        if (nameTrim.length > MAX_ZONAL_NAME) {
+
+            showToast(`Zonal name can be at most ${MAX_ZONAL_NAME} characters.`);
+
+            return;
+
+        }
+
         setIsLoading(true);
 
         try {
@@ -373,7 +419,8 @@ export default function TechFestPortal() {
 
             if (zoneQRPreview && zoneQRPreview.startsWith('data:image')) {
 
-                const storageRef = ref(storage, `qrcodes/${nameTrim.replace(/\s+/g, '-')}-${Date.now()}`);
+                // "/" would make a sub-folder, which storage.rules does not allow under qrcodes/
+                const storageRef = ref(storage, `qrcodes/${nameTrim.replace(/[\s/]+/g, '-')}-${Date.now()}`);
 
                 const uploadResult = await uploadString(storageRef, zoneQRPreview, 'data_url');
 
@@ -403,6 +450,8 @@ export default function TechFestPortal() {
 
             console.error("Error saving zone:", error);
 
+            showToast("Could not save the zonal. Please try again.");
+
         } finally {
 
             setIsLoading(false);
@@ -425,7 +474,13 @@ export default function TechFestPortal() {
 
                     showToast("Zonal deleted.");
 
-                } catch (error) { console.error("Error deleting zone:", error); }
+                } catch (error) {
+
+                    console.error("Error deleting zone:", error);
+
+                    showToast("Could not delete the zonal. Please try again.");
+
+                }
 
                 setConfirmModal({ isOpen: false });
 
@@ -458,6 +513,14 @@ export default function TechFestPortal() {
     const handleQRUpload = (file) => {
 
         if (!file) return;
+
+        if (!file.type.startsWith("image/") || file.size >= MAX_QR_BYTES) {
+
+            showToast("The QR code must be an image smaller than 2 MB.");
+
+            return;
+
+        }
 
         const reader = new FileReader();
 
@@ -493,11 +556,11 @@ export default function TechFestPortal() {
 
                                 <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
 
-                                    <InputField label="First Name*" error={errors.firstName} value={firstName} onChange={(e) => setFirstName(e.target.value.replace(/[^A-Za-z]/g, ""))} />
+                                    <InputField label="First Name*" maxLength={50} error={errors.firstName} value={firstName} onChange={(e) => setFirstName(e.target.value.replace(/[^A-Za-z]/g, ""))} />
 
-                                    <InputField label="Middle Name" value={middleName} onChange={(e) => setMiddleName(e.target.value.replace(/[^A-Za-z]/g, ""))} />
+                                    <InputField label="Middle Name" maxLength={50} value={middleName} onChange={(e) => setMiddleName(e.target.value.replace(/[^A-Za-z]/g, ""))} />
 
-                                    <InputField label="Last Name*" error={errors.lastName} value={lastName} onChange={(e) => setLastName(e.target.value.replace(/[^A-Za-z]/g, ""))} />
+                                    <InputField label="Last Name*" maxLength={50} error={errors.lastName} value={lastName} onChange={(e) => setLastName(e.target.value.replace(/[^A-Za-z]/g, ""))} />
 
                                 </div>
 
@@ -533,7 +596,7 @@ export default function TechFestPortal() {
 
                                     </div>
 
-                                    <InputField label="Email Address*" type="email" placeholder="you@example.com" error={errors.email} value={email} onChange={(e) => setEmail(e.target.value)} hint="Updates will be shared via this email." />
+                                    <InputField label="Email Address*" type="email" placeholder="you@example.com" maxLength={254} error={errors.email} value={email} onChange={(e) => setEmail(e.target.value)} hint="Updates will be shared via this email." />
 
                                 </div>
 
@@ -543,7 +606,9 @@ export default function TechFestPortal() {
 
                                 <legend>Address</legend>
 
-                                 <textarea value={address} onChange={(e) => setAddress(e.target.value)} placeholder="Enter your full mailing address..." rows={4} />
+                                 <textarea value={address} onChange={(e) => setAddress(e.target.value)} placeholder="Enter your full mailing address..." rows={4} maxLength={MAX_ADDRESS} className={errors.address ? 'has-error' : ''} />
+
+                                 {errors.address && <p className="error-text">{errors.address}</p>}
 
                             </fieldset>
 
@@ -559,9 +624,9 @@ export default function TechFestPortal() {
 
                                             <label>Zonal Address*</label>
 
-                                            <select value={selectedZonal} onChange={(e) => setSelectedZonal(e.target.value)} className={errors.zonal ? 'has-error' : ''}>
+                                            <select value={selectedZonal} onChange={(e) => setSelectedZonal(e.target.value)} disabled={zonalAddresses.length === 0} className={errors.zonal ? 'has-error' : ''}>
 
-                                                <option value="">-- Select a Zone --</option>
+                                                <option value="">{zonalsStatus === "loading" ? "Loading zones..." : zonalsStatus === "error" ? "Could not load zones" : zonalAddresses.length === 0 ? "No zones open yet" : "-- Select a Zone --"}</option>
 
                                                 {zonalAddresses.map((zone) => <option key={zone} value={zone}>{zone}</option>)}
 
@@ -579,11 +644,11 @@ export default function TechFestPortal() {
 
                                                 <input id="payment-proof-input" type="file" accept="image/*" onChange={(e) => handlePaymentProofUpload(e.target.files[0])} className={errors.paymentProof ? 'has-error' : ''} />
 
-                                                {errors.paymentProof && <p className="error-text">{errors.paymentProof}</p>}
-
                                             </div>
 
                                         )}
+
+                                        {errors.paymentProof && <p className="error-text">{errors.paymentProof}</p>}
 
                                     </div>
 
@@ -601,7 +666,7 @@ export default function TechFestPortal() {
 
                                         ) : (
 
-                                            <div className="qr-placeholder">{selectedZonal ? 'QR code not available.' : 'Select a zone to see QR code.'}</div>
+                                            <div className="qr-placeholder">{!selectedZonal ? 'Select a zone to see QR code.' : currentZonalQR === undefined ? 'Loading QR code...' : `No payment QR code has been added for ${selectedZonal} yet, so registration for it is not open.`}</div>
 
                                         )}
 
@@ -812,7 +877,7 @@ export default function TechFestPortal() {
 
                             <div className="space-y-4 mt-2">
 
-                                <InputField label="Zonal Name (City)" value={zoneNameInput} onChange={(e) => setZoneNameInput(e.target.value)} />
+                                <InputField label="Zonal Name (City)" maxLength={MAX_ZONAL_NAME} value={zoneNameInput} onChange={(e) => setZoneNameInput(e.target.value)} />
 
                                 <div>
 
@@ -909,13 +974,13 @@ export default function TechFestPortal() {
 
 }
 
-const InputField = ({ label, type = "text", placeholder, value, onChange, error, hint }) => (
+const InputField = ({ label, type = "text", placeholder, value, onChange, error, hint, maxLength }) => (
 
     <div className="input-field">
 
         <label>{label}</label>
 
-        <input type={type} placeholder={placeholder || label.replace('*', '')} value={value} onChange={onChange} className={error ? 'has-error' : ''} />
+        <input type={type} placeholder={placeholder || label.replace('*', '')} value={value} onChange={onChange} maxLength={maxLength} className={error ? 'has-error' : ''} />
 
         {error && <p className="error-text">{error}</p>}
 
