@@ -27,25 +27,17 @@ import {
 
     query,
 
+    orderBy,
+
     serverTimestamp,
 
-    where
+    where,
+
+    writeBatch
 
 } from "firebase/firestore";
 
-import {
-
-    getStorage,
-
-    ref,
-
-    uploadString,
-
-    getDownloadURL,
-
-    uploadBytes
-
-} from "firebase/storage";
+import { compressImage } from "./image.js";
 
 // --- Helper: Icon Components (as SVGs) ---
 
@@ -64,8 +56,6 @@ export default function TechFestPortal() {
     // --- Firebase State ---
 
     const [db, setDb] = React.useState(null);
-
-    const [storage, setStorage] = React.useState(null);
 
     const [isFirebaseReady, setIsFirebaseReady] = React.useState(false);
 
@@ -87,7 +77,17 @@ export default function TechFestPortal() {
 
     const [selectedZonal, setSelectedZonal] = React.useState("");
 
-    const [paymentProof, setPaymentProof] = React.useState(null);
+    const [paymentProof, setPaymentProof] = React.useState(null); // compressed JPEG data URL
+
+    const [isPreparingProof, setIsPreparingProof] = React.useState(false);
+
+    const [proofError, setProofError] = React.useState(""); // why the last picked screenshot could not be used
+
+    const proofInputRef = React.useRef(null);
+
+    const proofPickRef = React.useRef(0); // bumped on every pick or reset, so a slow, stale compression is ignored
+
+    const [utr, setUtr] = React.useState("");
 
     // --- Validation State ---
 
@@ -127,22 +127,43 @@ export default function TechFestPortal() {
 
     const [zoneQRPreview, setZoneQRPreview] = React.useState(null);
 
+    const [isPreparingQR, setIsPreparingQR] = React.useState(false);
+
+    const [adminTab, setAdminTab] = React.useState("zonals"); // "zonals" | "registrations"
+
+    const [registrations, setRegistrations] = React.useState([]);
+
+    const [registrationsStatus, setRegistrationsStatus] = React.useState("loading"); // "loading" | "ready" | "error"
+
+    const [updatingRegId, setUpdatingRegId] = React.useState(null);
+
+    const [proofView, setProofView] = React.useState(null); // { id, name, utr, loading | image | error } while the screenshot modal is open
+
     const [toastMessage, setToastMessage] = React.useState("");
 
     const [confirmModal, setConfirmModal] = React.useState({ isOpen: false, title: "", message: "", onConfirm: null });
+
+    const showToast = React.useCallback((message) => {
+
+        setToastMessage(message);
+
+        setTimeout(() => setToastMessage(""), 3000);
+
+    }, []);
 
     // The form's city list is the zonals organisers manage in the admin panel.
     const zonalAddresses = [...new Set(zonals.map((z) => z.name).filter((n) => typeof n === "string" && n))]
         .sort((a, b) => a.localeCompare(b));
 
-    // Limits from firestore.rules and storage.rules, checked here so the form explains them.
+    // Limits from firestore.rules, checked here so the form explains them. Images are stored in Firestore as data
+    // URLs; the rules allow 700000 characters for a proof and 300000 for a QR, and these targets stay below that.
     const MAX_ADDRESS = 500;
 
-    const MAX_PROOF_BYTES = 5 * 1024 * 1024;
-
-    const MAX_QR_BYTES = 2 * 1024 * 1024;
-
     const MAX_ZONAL_NAME = 60;
+
+    const PROOF_IMAGE = { maxSide: 1280, maxChars: 600000 };
+
+    const QR_IMAGE = { maxSide: 600, maxChars: 250000 };
 
     React.useEffect(() => {
 
@@ -172,11 +193,7 @@ export default function TechFestPortal() {
 
             const firestore = getFirestore(app);
 
-            const storageInstance = getStorage(app);
-
             setDb(firestore);
-
-            setStorage(storageInstance);
 
             setAuth(auth);
 
@@ -239,7 +256,12 @@ export default function TechFestPortal() {
 
         setCurrentZonalQR(undefined); // undefined while loading, so the previous zone's QR is never shown under the new name
 
-        setPaymentProof(null); // a proof belongs to the zone it was paid for
+        // A proof and its UTR belong to the zone they were paid for.
+        proofPickRef.current += 1;
+
+        setPaymentProof(null); setIsPreparingProof(false); setProofError(""); setUtr("");
+
+        if (proofInputRef.current) proofInputRef.current.value = "";
 
         if (!db || !selectedZonal) return;
 
@@ -263,6 +285,37 @@ export default function TechFestPortal() {
 
     }, [db, selectedZonal]);
 
+    // Registrations are only readable by organisers, so they are loaded only while an organiser has that view open.
+    React.useEffect(() => {
+
+        setRegistrations([]);
+
+        setRegistrationsStatus("loading");
+
+        if (!db || !isAdmin || !adminOpen || adminTab !== "registrations") return;
+
+        const q = query(collection(db, "registrations"), orderBy("createdAt", "desc"));
+
+        const unsubscribe = onSnapshot(q, (querySnapshot) => {
+
+            setRegistrations(querySnapshot.docs.map((d) => ({ id: d.id, ...d.data() })));
+
+            setRegistrationsStatus("ready");
+
+        }, (error) => {
+
+            console.error("Error fetching registrations:", error);
+
+            setRegistrationsStatus("error");
+
+            showToast("Could not load registrations.");
+
+        });
+
+        return () => unsubscribe();
+
+    }, [db, isAdmin, adminOpen, adminTab, showToast]);
+
     const validateAll = () => {
 
         const newErr = {};
@@ -285,11 +338,11 @@ export default function TechFestPortal() {
 
         else if (!currentZonalQR) newErr.paymentProof = `Payment for ${selectedZonal} is not open yet (no payment QR code), so you cannot register for it right now.`;
 
-        else if (!paymentProof) newErr.paymentProof = "Payment proof is required.";
+        else if (isPreparingProof) newErr.paymentProof = "Your payment screenshot is still being prepared. Please try again in a moment.";
 
-        else if (!paymentProof.type.startsWith("image/")) newErr.paymentProof = "Payment proof must be an image file.";
+        else if (!paymentProof) newErr.paymentProof = proofError || "A screenshot of your payment is required.";
 
-        else if (paymentProof.size >= MAX_PROOF_BYTES) newErr.paymentProof = "Payment proof must be smaller than 5 MB.";
+        if (currentZonalQR && !/^\d{12}$/.test(utr)) newErr.utr = "Enter the 12-digit UPI transaction ID (UTR) from your payment app.";
 
         setErrors(newErr);
 
@@ -297,19 +350,37 @@ export default function TechFestPortal() {
 
     };
 
-    const showToast = (message) => {
+    const handlePaymentProofUpload = async (file) => {
 
-        setToastMessage(message);
+        const pick = ++proofPickRef.current;
 
-        setTimeout(() => setToastMessage(""), 3000);
+        setPaymentProof(null); setProofError("");
 
-    };
+        setErrors((current) => ({ ...current, paymentProof: undefined }));
 
-    const handlePaymentProofUpload = (file) => {
+        if (!file) { setIsPreparingProof(false); return; }
 
-        if (file) {
+        setIsPreparingProof(true);
 
-            setPaymentProof(file);
+        try {
+
+            const dataUrl = await compressImage(file, PROOF_IMAGE);
+
+            if (pick === proofPickRef.current) setPaymentProof(dataUrl);
+
+        } catch (error) {
+
+            if (pick !== proofPickRef.current) return;
+
+            setProofError(error.message);
+
+            setErrors((current) => ({ ...current, paymentProof: error.message }));
+
+            if (proofInputRef.current) proofInputRef.current.value = "";
+
+        } finally {
+
+            if (pick === proofPickRef.current) setIsPreparingProof(false);
 
         }
 
@@ -335,23 +406,27 @@ export default function TechFestPortal() {
                 showToast("Still connecting, please try again in a moment.");
                 return;
             }
-            // Proofs go into the visitor's own folder and only organisers can read them (storage.rules),
-            // so the registration stores the file's path, not a public download link.
-            const safeName = paymentProof.name.replace(/[^A-Za-z0-9._-]/g, "_").slice(-100);
-            const proofRef = ref(storage, `payment_proofs/${user.uid}/${Date.now()}-${safeName}`);
-            await uploadBytes(proofRef, paymentProof, { contentType: paymentProof.type });
+            // One batch, so firestore.rules can check all three together: the UTR doc makes each UPI transaction
+            // usable once, and the screenshot is kept apart from the registration (only organisers can read either).
+            const registrationRef = doc(collection(db, "registrations"));
 
-            await addDoc(collection(db, "registrations"), {
+            const batch = writeBatch(db);
+
+            batch.set(doc(db, "utrs", utr), { registrationId: registrationRef.id, uid: user.uid, createdAt: serverTimestamp() });
+
+            batch.set(doc(db, "payment_proofs", registrationRef.id), { image: paymentProof, uid: user.uid, createdAt: serverTimestamp() });
+
+            batch.set(registrationRef, {
 
                 firstName: firstName.trim(), middleName: middleName.trim(), lastName: lastName.trim(),
 
                 phone, gender, email, address: address.trim(), zonalAddress: selectedZonal,
 
-                paymentProofPath: proofRef.fullPath, uid: user.uid,
-
-                createdAt: serverTimestamp(),
+                utr, uid: user.uid, createdAt: serverTimestamp(), status: "pending",
 
             });
+
+            await batch.commit();
 
             showToast("Registration successful!");
 
@@ -359,15 +434,28 @@ export default function TechFestPortal() {
 
             setPhone(""); setGender(""); setEmail(""); setAddress("");
 
-            setSelectedZonal(""); setPaymentProof(null); setErrors({});
+            setSelectedZonal(""); setPaymentProof(null); setUtr(""); setErrors({});
 
-            document.getElementById('payment-proof-input').value = null;
+            if (proofInputRef.current) proofInputRef.current.value = "";
 
         } catch (error) {
 
             console.error("Error submitting form:", error);
 
-            showToast("Submission failed. Please try again.");
+            if (error?.code === "permission-denied") {
+
+                // The rules give no reason; a UTR that is already taken is by far the likeliest one.
+                const message = "This UPI transaction ID may already have been used for a registration, or it is invalid. Please check it.";
+
+                setErrors((current) => ({ ...current, utr: message }));
+
+                showToast(message);
+
+            } else {
+
+                showToast("Submission failed. Please try again.");
+
+            }
 
         } finally {
 
@@ -411,24 +499,20 @@ export default function TechFestPortal() {
 
         }
 
+        // firestore.rules only accept a data URL here; a QR saved as a link elsewhere has to be uploaded again.
+        if (zoneQRPreview && !zoneQRPreview.startsWith("data:image/")) {
+
+            showToast("Please upload the QR image again before saving.");
+
+            return;
+
+        }
+
         setIsLoading(true);
 
         try {
 
-            let finalQrUrl = editingZone?.qr || null;
-
-            if (zoneQRPreview && zoneQRPreview.startsWith('data:image')) {
-
-                // "/" would make a sub-folder, which storage.rules does not allow under qrcodes/
-                const storageRef = ref(storage, `qrcodes/${nameTrim.replace(/[\s/]+/g, '-')}-${Date.now()}`);
-
-                const uploadResult = await uploadString(storageRef, zoneQRPreview, 'data_url');
-
-                finalQrUrl = await getDownloadURL(uploadResult.ref);
-
-            }
-
-            const data = { name: nameTrim, qr: finalQrUrl };
+            const data = { name: nameTrim, qr: zoneQRPreview || null };
 
             if (editingZone?.id) {
 
@@ -506,27 +590,91 @@ export default function TechFestPortal() {
 
     const adminSignOut = async () => {
         setAdminOpen(false);
+        setProofView(null);
         setIsAdmin(false);
         await signOut(auth); // onAuthStateChanged then signs the visitor in anonymously again
     };
 
-    const handleQRUpload = (file) => {
+    const handleQRUpload = async (input) => {
+
+        const file = input.files[0];
 
         if (!file) return;
 
-        if (!file.type.startsWith("image/") || file.size >= MAX_QR_BYTES) {
+        setIsPreparingQR(true);
 
-            showToast("The QR code must be an image smaller than 2 MB.");
+        try {
 
-            return;
+            setZoneQRPreview(await compressImage(file, QR_IMAGE));
+
+        } catch (error) {
+
+            showToast(error.message);
+
+            input.value = "";
+
+        } finally {
+
+            setIsPreparingQR(false);
 
         }
 
-        const reader = new FileReader();
+    };
 
-        reader.onload = (ev) => setZoneQRPreview(ev.target.result);
+    const setRegistrationStatus = async (registration, status) => {
 
-        reader.readAsDataURL(file);
+        setUpdatingRegId(registration.id);
+
+        try {
+
+            await updateDoc(doc(db, "registrations", registration.id), { status });
+
+            showToast(status === "verified" ? "Marked as verified." : "Marked as rejected.");
+
+        } catch (error) {
+
+            console.error("Error updating registration:", error);
+
+            showToast("Could not update the registration. Please try again.");
+
+        } finally {
+
+            setUpdatingRegId(null);
+
+        }
+
+    };
+
+    const openProof = async (registration) => {
+
+        const id = registration.id;
+
+        const view = { id, name: fullName(registration), utr: registration.utr };
+
+        setProofView({ ...view, loading: true });
+
+        // Ignore the answer if the modal was closed or another screenshot was opened meanwhile.
+        const show = (next) => setProofView((current) => (current?.id === id ? next : current));
+
+        try {
+
+            const proof = await getDoc(doc(db, "payment_proofs", id));
+
+            show(proof.exists()
+
+                ? { ...view, image: proof.data().image }
+
+                : { ...view, error: "No payment screenshot was found for this registration." });
+
+        } catch (error) {
+
+            console.error("Error loading payment proof:", error);
+
+            show(null);
+
+            showToast("Could not load the payment screenshot.");
+
+        }
 
     };
 
@@ -572,7 +720,7 @@ export default function TechFestPortal() {
 
                                 <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
 
-                                    <InputField label="Phone Number*" placeholder="10-digit mobile" error={errors.phone} value={phone} onChange={(e) => setPhone(e.target.value.replace(/\D/g, "").slice(0, 10))} />
+                                    <InputField label="Phone Number*" placeholder="10-digit mobile" inputMode="numeric" error={errors.phone} value={phone} onChange={(e) => setPhone(e.target.value.replace(/\D/g, "").slice(0, 10))} />
 
                                     <div className="input-field">
 
@@ -640,15 +788,23 @@ export default function TechFestPortal() {
 
                                             <div className="input-field">
 
-                                                <label>Upload Payment Proof*</label>
+                                                <label>Payment Screenshot*</label>
 
-                                                <input id="payment-proof-input" type="file" accept="image/*" onChange={(e) => handlePaymentProofUpload(e.target.files[0])} className={errors.paymentProof ? 'has-error' : ''} />
+                                                <input ref={proofInputRef} type="file" accept="image/*" onChange={(e) => handlePaymentProofUpload(e.target.files[0])} className={errors.paymentProof ? 'has-error' : ''} />
+
+                                                {!errors.paymentProof && <p className="hint-text">{isPreparingProof ? "Preparing screenshot..." : paymentProof ? "Screenshot ready." : "A screenshot of the payment confirmation in your payment app."}</p>}
 
                                             </div>
 
                                         )}
 
                                         {errors.paymentProof && <p className="error-text">{errors.paymentProof}</p>}
+
+                                        {currentZonalQR && (
+
+                                            <InputField label="UPI Transaction ID (UTR)*" placeholder="12-digit UTR" inputMode="numeric" error={errors.utr} value={utr} onChange={(e) => setUtr(e.target.value.replace(/\D/g, "").slice(0, 12))} hint="The 12-digit UPI transaction ID / UTR shown in your payment app." />
+
+                                        )}
 
                                     </div>
 
@@ -688,7 +844,7 @@ export default function TechFestPortal() {
 
                      <div className="text-center mt-8">
 
-                        <button onClick={() => setAdminOpen(true)} className="admin-button">Manage Zonals (Admin)</button>
+                        <button onClick={() => setAdminOpen(true)} className="admin-button">Organiser Panel</button>
 
                     </div>
 
@@ -697,6 +853,8 @@ export default function TechFestPortal() {
             </div>
 
             {adminOpen && renderAdminModal()}
+
+            {adminOpen && isAdmin && proofView && renderProofModal()}
 
             {toastMessage && <Toast message={toastMessage} />}
 
@@ -813,17 +971,29 @@ export default function TechFestPortal() {
 
             <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 animate-fade-in">
 
-                <div className="light-panel bg-slate-50 rounded-xl max-w-4xl w-full max-h-[90vh] flex flex-col p-6 shadow-2xl">
+                <div className="light-panel bg-slate-50 rounded-xl max-w-6xl w-full max-h-[90vh] flex flex-col p-6 shadow-2xl">
 
-                    <div className="flex justify-between items-center mb-4 pb-4 border-b">
+                    <div className="flex flex-wrap justify-between items-center gap-2 mb-4 pb-4 border-b">
 
-                        <h2 className="text-xl font-bold">Manage Zonals</h2>
+                        <h2 className="text-xl font-bold mr-4">Organiser Panel</h2>
+
+                        <div className="flex gap-1 rounded-lg bg-slate-200 p-1 text-sm">
+
+                            {[["zonals", "Zonals"], ["registrations", "Registrations"]].map(([tab, label]) => (
+
+                                <button key={tab} onClick={() => setAdminTab(tab)} className={`px-3 py-1 rounded-md font-semibold ${adminTab === tab ? "bg-white shadow-sm" : "text-slate-600 hover:text-slate-900"}`}>{label}</button>
+
+                            ))}
+
+                        </div>
 
                         <button onClick={adminSignOut} className="ml-auto mr-2 px-3 py-1 text-sm border rounded-lg hover:bg-slate-200">Sign out</button>
 
-                        <button onClick={() => { setAdminOpen(false); openAddZoneModal(); }} className="p-1 rounded-full hover:bg-slate-200"><IconX /></button>
+                        <button onClick={() => { setAdminOpen(false); setProofView(null); openAddZoneModal(); }} className="p-1 rounded-full hover:bg-slate-200"><IconX /></button>
 
                     </div>
+
+                    {adminTab === "registrations" ? renderRegistrations() : (
 
                     <div className="grid md:grid-cols-2 gap-6 overflow-hidden flex-1">
 
@@ -883,7 +1053,9 @@ export default function TechFestPortal() {
 
                                     <label className="block text-sm font-medium text-slate-700 mb-1">Payment QR Image</label>
 
-                                    <input type="file" accept="image/*" onChange={(e) => handleQRUpload(e.target.files[0])} className="text-sm file:mr-4 file:py-2 file:px-4 file:rounded-full file:border-0 file:text-sm file:font-semibold file:bg-indigo-50 file:text-indigo-700 hover:file:bg-indigo-100" />
+                                    <input type="file" accept="image/*" onChange={(e) => handleQRUpload(e.target)} className="text-sm file:mr-4 file:py-2 file:px-4 file:rounded-full file:border-0 file:text-sm file:font-semibold file:bg-indigo-50 file:text-indigo-700 hover:file:bg-indigo-100" />
+
+                                    {isPreparingQR && <p className="text-sm text-slate-500 mt-2">Preparing image...</p>}
 
                                     {zoneQRPreview && <img src={zoneQRPreview} alt="preview" className="w-36 h-36 object-contain border rounded-lg mt-3" />}
 
@@ -891,7 +1063,7 @@ export default function TechFestPortal() {
 
                                 <div className="flex gap-2 pt-2">
 
-                                    <button onClick={saveZone} disabled={isLoading} className="px-4 py-2 bg-indigo-600 text-white rounded-lg font-semibold hover:bg-indigo-700 disabled:bg-indigo-300">{isLoading ? "Saving..." : "Save Zonal"}</button>
+                                    <button onClick={saveZone} disabled={isLoading || isPreparingQR} className="px-4 py-2 bg-indigo-600 text-white rounded-lg font-semibold hover:bg-indigo-700 disabled:bg-indigo-300">{isLoading ? "Saving..." : "Save Zonal"}</button>
 
                                     <button onClick={openAddZoneModal} className="px-4 py-2 border rounded-lg font-semibold hover:bg-slate-100">Cancel</button>
 
@@ -900,6 +1072,126 @@ export default function TechFestPortal() {
                             </div>
 
                         </div>
+
+                    </div>
+
+                    )}
+
+                </div>
+
+            </div>
+
+        );
+
+    }
+
+    function renderRegistrations() {
+
+        if (registrationsStatus === "loading") return <p className="text-sm text-slate-500">Loading registrations...</p>;
+
+        if (registrationsStatus === "error") return <p className="text-sm text-red-600">Could not load registrations. Close the panel and open it again to retry.</p>;
+
+        if (registrations.length === 0) return <p className="text-sm text-slate-500">No registrations yet.</p>;
+
+        return (
+
+            <div className="flex flex-col overflow-hidden flex-1">
+
+                <p className="text-sm text-slate-500 mb-2">{registrations.length} registration{registrations.length === 1 ? "" : "s"}, newest first. {registrations.filter((r) => r.status === "pending").length} pending.</p>
+
+                <div className="overflow-auto flex-1 border rounded-lg bg-white">
+
+                    <table className="min-w-full text-sm">
+
+                        <thead className="bg-slate-100 text-left text-slate-600 sticky top-0">
+
+                            <tr>
+
+                                {["Name", "Phone", "Email", "Zonal", "UTR", "Status", "Created", ""].map((h) => <th key={h} className="px-3 py-2 font-semibold whitespace-nowrap">{h}</th>)}
+
+                            </tr>
+
+                        </thead>
+
+                        <tbody className="divide-y">
+
+                            {registrations.map((r) => (
+
+                                <tr key={r.id} className="align-top">
+
+                                    <td className="px-3 py-2 font-medium">{fullName(r)}</td>
+
+                                    <td className="px-3 py-2 whitespace-nowrap">{r.phone}</td>
+
+                                    <td className="px-3 py-2 break-all">{r.email}</td>
+
+                                    <td className="px-3 py-2">{r.zonalAddress}</td>
+
+                                    <td className="px-3 py-2 font-mono whitespace-nowrap">{r.utr}</td>
+
+                                    <td className="px-3 py-2"><StatusBadge status={r.status} /></td>
+
+                                    <td className="px-3 py-2 whitespace-nowrap text-slate-500">{formatTime(r.createdAt)}</td>
+
+                                    <td className="px-3 py-2">
+
+                                        <div className="flex gap-2 whitespace-nowrap">
+
+                                            <button onClick={() => openProof(r)} className="px-2 py-1 border rounded-lg hover:bg-slate-100">View screenshot</button>
+
+                                            <button onClick={() => setRegistrationStatus(r, "verified")} disabled={updatingRegId === r.id || r.status === "verified"} className="px-2 py-1 rounded-lg border border-green-600 text-green-700 hover:bg-green-50 disabled:opacity-40 disabled:hover:bg-transparent">Mark verified</button>
+
+                                            <button onClick={() => setRegistrationStatus(r, "rejected")} disabled={updatingRegId === r.id || r.status === "rejected"} className="px-2 py-1 rounded-lg border border-red-600 text-red-700 hover:bg-red-50 disabled:opacity-40 disabled:hover:bg-transparent">Mark rejected</button>
+
+                                        </div>
+
+                                    </td>
+
+                                </tr>
+
+                            ))}
+
+                        </tbody>
+
+                    </table>
+
+                </div>
+
+            </div>
+
+        );
+
+    }
+
+    function renderProofModal() {
+
+        return (
+
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 animate-fade-in" onClick={() => setProofView(null)}>
+
+                <div className="light-panel bg-white rounded-xl max-w-2xl w-full max-h-[90vh] flex flex-col p-6 shadow-2xl" onClick={(e) => e.stopPropagation()}>
+
+                    <div className="flex justify-between items-start mb-4">
+
+                        <div>
+
+                            <h3 className="text-lg font-bold">Payment screenshot</h3>
+
+                            <p className="text-sm text-slate-600">{proofView.name} - UTR <span className="font-mono">{proofView.utr}</span></p>
+
+                        </div>
+
+                        <button onClick={() => setProofView(null)} className="p-1 rounded-full hover:bg-slate-200"><IconX /></button>
+
+                    </div>
+
+                    <div className="overflow-auto flex-1 flex items-center justify-center bg-slate-100 rounded-lg min-h-[200px]">
+
+                        {proofView.loading ? <p className="text-sm text-slate-500">Loading...</p>
+
+                            : proofView.error ? <p className="text-sm text-slate-600 p-4">{proofView.error}</p>
+
+                            : <img src={proofView.image} alt={`Payment screenshot from ${proofView.name}`} className="max-w-full h-auto" />}
 
                     </div>
 
@@ -974,18 +1266,39 @@ export default function TechFestPortal() {
 
 }
 
-const InputField = ({ label, type = "text", placeholder, value, onChange, error, hint, maxLength }) => (
+const InputField = ({ label, type = "text", placeholder, value, onChange, error, hint, maxLength, inputMode }) => (
 
     <div className="input-field">
 
         <label>{label}</label>
 
-        <input type={type} placeholder={placeholder || label.replace('*', '')} value={value} onChange={onChange} maxLength={maxLength} className={error ? 'has-error' : ''} />
+        <input type={type} placeholder={placeholder || label.replace('*', '')} value={value} onChange={onChange} maxLength={maxLength} inputMode={inputMode} className={error ? 'has-error' : ''} />
 
         {error && <p className="error-text">{error}</p>}
 
         {hint && !error && <p className="hint-text">{hint}</p>}
 
     </div>
+
+);
+
+const fullName = (r) => [r.firstName, r.middleName, r.lastName].filter(Boolean).join(" ");
+
+// createdAt is a Firestore Timestamp; it is null for a moment while a new registration's server time is pending.
+const formatTime = (timestamp) => (timestamp?.toDate ? timestamp.toDate().toLocaleString() : "");
+
+const STATUS_STYLES = {
+
+    pending: "bg-amber-100 text-amber-800",
+
+    verified: "bg-green-100 text-green-800",
+
+    rejected: "bg-red-100 text-red-800",
+
+};
+
+const StatusBadge = ({ status }) => (
+
+    <span className={`inline-block px-2 py-0.5 rounded-full text-xs font-semibold capitalize ${STATUS_STYLES[status] || "bg-slate-100 text-slate-700"}`}>{status || "unknown"}</span>
 
 );

@@ -1,9 +1,21 @@
 rules_version = '2';
 
-// Who can do what:
-// - anyone may read the list of zonals (the registration form needs it);
-// - a signed-in visitor (anonymous sign-in is enough) may create registrations with valid fields (the rules
-//   do not limit how many), but nobody except organisers can read, change or delete registrations;
+// Who can do what (the project is on the free Spark plan and uses no Cloud Storage: everything,
+// including the payment screenshot, lives in Firestore):
+// - anyone may read the list of zonals (the registration form needs it, including each zonal's
+//   payment QR code, stored as a small image in zonals/<id>.qr);
+// - a signed-in visitor (anonymous sign-in is enough) registers with ONE batched write of three
+//   documents that must all be valid together, or nothing is saved:
+//     registrations/<regId>   the form fields, the 12-digit UPI transaction ID (UTR), status "pending";
+//     payment_proofs/<regId>  the payment screenshot as a data URL (a JPEG, PNG or WebP image);
+//     utrs/<utr>              a claim on that UTR, pointing back at <regId>.
+//   Because utrs/<utr> can only be created, never changed, each UTR can be used for one registration
+//   only; a second registration with the same UTR is refused, whoever sends it. The rules do not limit
+//   how many registrations a visitor makes with different UTRs;
+// - nobody except organisers can read registrations, payment proofs or UTR claims. Organisers can mark
+//   a registration "verified" or "rejected" (they cannot change anything else in it), delete
+//   registrations and proofs, and delete a UTR claim to free a UTR after rejecting a wrong entry;
+// - organisers add, change and delete zonals;
 // - organisers are the users whose uid has a document in /admins. Those documents are added by hand
 //   in the Firebase console; nobody can create them from the app.
 service cloud.firestore {
@@ -16,21 +28,41 @@ service cloud.firestore {
       return signedIn() && exists(/databases/$(database)/documents/admins/$(request.auth.uid));
     }
 
+    function docPath(collectionName, id) {
+      return /databases/$(database)/documents/$(collectionName)/$(id);
+    }
+
     function shortString(v, maxLen) {
       return v is string && v.size() <= maxLen;
+    }
+
+    // A data URL of a JPEG, PNG or WebP image, at most maxLen characters. The size is checked
+    // first, so the pattern never runs on an oversize string.
+    function imageDataUrl(v, maxLen) {
+      return v is string && v.size() <= maxLen
+        && v.matches('data:image/(jpeg|png|webp);base64,[A-Za-z0-9+/]+={0,2}');
+    }
+
+    function validUtr(v) {
+      return v is string && v.matches('[0-9]{12}');
+    }
+
+    // Document ids made by the client with doc(collection(db, "registrations")).id
+    function validDocId(v) {
+      return v is string && v.matches('[A-Za-z0-9]{1,64}');
     }
 
     function validZonal(d) {
       return d.keys().hasOnly(['name', 'qr'])
         && d.name is string && d.name.size() > 0 && d.name.size() <= 60
-        && (!('qr' in d) || d.qr == null || shortString(d.qr, 2048));
+        && (!('qr' in d) || d.qr == null || imageDataUrl(d.qr, 300000));
     }
 
     function validRegistration(d) {
       return d.keys().hasAll(['firstName', 'lastName', 'phone', 'gender', 'email', 'zonalAddress',
-                              'paymentProofPath', 'uid', 'createdAt'])
+                              'utr', 'uid', 'createdAt', 'status'])
         && d.keys().hasOnly(['firstName', 'middleName', 'lastName', 'phone', 'gender', 'email', 'address',
-                             'zonalAddress', 'paymentProofPath', 'uid', 'createdAt'])
+                             'zonalAddress', 'utr', 'uid', 'createdAt', 'status'])
         && shortString(d.firstName, 50) && d.firstName.size() > 0
         && (!('middleName' in d) || shortString(d.middleName, 50))
         && shortString(d.lastName, 50) && d.lastName.size() > 0
@@ -39,9 +71,25 @@ service cloud.firestore {
         && shortString(d.email, 254) && d.email.matches('[^@ ]+@[^@ ]+[.][^@ ]+')
         && (!('address' in d) || shortString(d.address, 500))
         && shortString(d.zonalAddress, 60) && d.zonalAddress.size() > 0
+        && validUtr(d.utr)
         && d.uid == request.auth.uid
-        && shortString(d.paymentProofPath, 300)
-        && d.paymentProofPath.matches('payment_proofs/' + request.auth.uid + '/[^/]+')
+        && d.createdAt == request.time
+        && d.status == 'pending';
+    }
+
+    function validPaymentProof(d) {
+      return d.keys().hasOnly(['image', 'uid', 'createdAt'])
+        && d.keys().hasAll(['image', 'uid', 'createdAt'])
+        && imageDataUrl(d.image, 700000)
+        && d.uid == request.auth.uid
+        && d.createdAt == request.time;
+    }
+
+    function validUtrClaim(d) {
+      return d.keys().hasOnly(['registrationId', 'uid', 'createdAt'])
+        && d.keys().hasAll(['registrationId', 'uid', 'createdAt'])
+        && validDocId(d.registrationId)
+        && d.uid == request.auth.uid
         && d.createdAt == request.time;
     }
 
@@ -51,9 +99,44 @@ service cloud.firestore {
       allow delete: if isAdmin();
     }
 
-    match /registrations/{registrationId} {
-      allow create: if signedIn() && validRegistration(request.resource.data);
-      allow read, update, delete: if isAdmin();
+    match /registrations/{regId} {
+      // Only together with its payment proof and its UTR claim, in the same batch.
+      allow create: if signedIn()
+        && validRegistration(request.resource.data)
+        && existsAfter(docPath('payment_proofs', regId))
+        && existsAfter(docPath('utrs', request.resource.data.utr))
+        && getAfter(docPath('utrs', request.resource.data.utr)).data.registrationId == regId
+        && getAfter(docPath('utrs', request.resource.data.utr)).data.uid == request.auth.uid;
+      allow read, delete: if isAdmin();
+      allow update: if isAdmin()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status'])
+        && request.resource.data.status in ['pending', 'verified', 'rejected'];
+    }
+
+    match /payment_proofs/{regId} {
+      // Only in the same batch that creates the visitor's own registration with this id.
+      allow create: if signedIn()
+        && validPaymentProof(request.resource.data)
+        && !exists(docPath('registrations', regId))
+        && existsAfter(docPath('registrations', regId))
+        && getAfter(docPath('registrations', regId)).data.uid == request.auth.uid;
+      allow read, delete: if isAdmin();
+      allow update: if false;
+    }
+
+    match /utrs/{utr} {
+      // Creating an existing claim counts as an update, which nobody may do: a UTR is usable once.
+      // The registration must be created in the same batch, so a UTR freed by an organiser cannot
+      // be claimed again for an old registration.
+      allow create: if signedIn()
+        && utr.matches('[0-9]{12}')
+        && validUtrClaim(request.resource.data)
+        && !exists(docPath('registrations', request.resource.data.registrationId))
+        && existsAfter(docPath('registrations', request.resource.data.registrationId))
+        && getAfter(docPath('registrations', request.resource.data.registrationId)).data.utr == utr
+        && getAfter(docPath('registrations', request.resource.data.registrationId)).data.uid == request.auth.uid;
+      allow read, delete: if isAdmin();
+      allow update: if false;
     }
 
     match /admins/{uid} {
