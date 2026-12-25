@@ -2,7 +2,9 @@
 
 A web app for the hospitality team of a college tech fest that runs zonal rounds in several cities. Participants
 pick their zonal city and register for accommodation. Organisers manage the zonals (add, edit and delete them)
-from an admin panel. Data lives in Firebase Firestore, and visitors are signed in anonymously with Firebase Auth.
+from an admin panel; the form's city list is those zonals, and a zonal without a payment QR code cannot be
+registered for until one is added. Data lives in Firebase Firestore, and visitors are signed in anonymously
+with Firebase Auth.
 
 Built with React 19, Vite, Tailwind CSS and Firebase.
 
