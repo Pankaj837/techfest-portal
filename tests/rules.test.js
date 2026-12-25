@@ -1,6 +1,6 @@
-// Security-rule tests. They run against the Firebase emulators:
+// Security-rule tests. They run against the Firestore emulator:
 //   npm run test:rules
-// (needs Java; firebase-tools downloads the emulators on first use).
+// (needs Java; firebase-tools downloads the emulator on first use).
 import { after, before, beforeEach, describe, test } from "node:test";
 import { readFileSync } from "node:fs";
 import {
@@ -18,34 +18,68 @@ import {
     serverTimestamp,
     setDoc,
     updateDoc,
+    writeBatch,
 } from "firebase/firestore";
-import { getBytes, ref, uploadBytes } from "firebase/storage";
 
 let env;
-
-const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
 const visitor = () => env.authenticatedContext("visitor1");
 const otherVisitor = () => env.authenticatedContext("visitor2");
 const admin = () => env.authenticatedContext("organiser1");
 const nobody = () => env.unauthenticatedContext();
 
-function registration(uid = "visitor1", extra = {}) {
+const UTR = "123456789012";
+const SEEDED_UTR = "999999999999";
+
+// A data URL of exactly `length` characters.
+function dataUrl(length, type = "jpeg") {
+    const prefix = `data:image/${type};base64,`;
+    return prefix + "A".repeat(length - prefix.length);
+}
+
+function registration(uid, utr, extra = {}) {
     return {
         firstName: "Asha", middleName: "", lastName: "Rao",
         phone: "9876543210", gender: "Female", email: "asha@example.com",
         address: "12 MG Road", zonalAddress: "Mumbai",
-        paymentProofPath: `payment_proofs/${uid}/1700000000000-proof.png`,
-        uid, createdAt: serverTimestamp(),
+        utr, uid, createdAt: serverTimestamp(), status: "pending",
         ...extra,
     };
+}
+
+function proof(uid, extra = {}) {
+    return { image: dataUrl(2000), uid, createdAt: serverTimestamp(), ...extra };
+}
+
+function claim(regId, uid, extra = {}) {
+    return { registrationId: regId, uid, createdAt: serverTimestamp(), ...extra };
+}
+
+// The app's submit: one batch with the UTR claim, the payment proof and the registration.
+// Options change one piece so a test can check that the rules refuse it.
+function register(ctx, opts = {}) {
+    const db = ctx.firestore();
+    const regId = opts.regId ?? doc(collection(db, "registrations")).id;
+    const owner = opts.owner ?? "visitor1";
+    const utr = opts.utr ?? UTR;
+    const batch = writeBatch(db);
+    if (!opts.skipClaim) {
+        batch.set(doc(db, "utrs", opts.claimUtr ?? utr),
+            claim(opts.claimRegId ?? regId, owner, opts.claimExtra));
+    }
+    if (!opts.skipProof) {
+        batch.set(doc(db, "payment_proofs", opts.proofId ?? regId), proof(owner, opts.proofExtra));
+    }
+    if (!opts.skipRegistration) {
+        batch.set(doc(db, "registrations", regId), registration(owner, utr, opts.regExtra));
+    }
+    return { regId, commit: batch.commit() };
 }
 
 before(async () => {
     env = await initializeTestEnvironment({
         projectId: "demo-techfest",
         firestore: { rules: readFileSync("firestore.rules", "utf8") },
-        storage: { rules: readFileSync("storage.rules", "utf8") },
     });
 });
 
@@ -55,14 +89,242 @@ after(async () => {
 
 beforeEach(async () => {
     await env.clearFirestore();
-    await env.clearStorage();
     await env.withSecurityRulesDisabled(async (ctx) => {
         const db = ctx.firestore();
         await setDoc(doc(db, "admins/organiser1"), { note: "added by hand in the console" });
         await setDoc(doc(db, "zonals/z1"), { name: "Mumbai", qr: null });
-        await setDoc(doc(db, "registrations/r1"), { firstName: "Existing" });
-        await uploadBytes(ref(ctx.storage(), "payment_proofs/visitor1/old.png"), PNG, { contentType: "image/png" });
-        await uploadBytes(ref(ctx.storage(), "qrcodes/mumbai.png"), PNG, { contentType: "image/png" });
+        await setDoc(doc(db, "registrations/r1"), {
+            ...registration("visitor1", SEEDED_UTR), createdAt: new Date(0),
+        });
+        await setDoc(doc(db, "payment_proofs/r1"), { image: dataUrl(2000), uid: "visitor1", createdAt: new Date(0) });
+        await setDoc(doc(db, `utrs/${SEEDED_UTR}`), { registrationId: "r1", uid: "visitor1", createdAt: new Date(0) });
+    });
+});
+
+describe("registering (one batch: UTR claim + payment proof + registration)", () => {
+    test("a signed-in visitor can register", async () => {
+        await assertSucceeds(register(visitor()).commit);
+    });
+
+    test("a payment screenshot of about 650 KB is accepted, and exactly 700000 characters too", async () => {
+        await assertSucceeds(register(visitor(), { proofExtra: { image: dataUrl(650000) } }).commit);
+        await assertSucceeds(register(visitor(), {
+            utr: "123456789013", proofExtra: { image: dataUrl(700000, "png") },
+        }).commit);
+        await assertSucceeds(register(visitor(), {
+            utr: "123456789014", proofExtra: { image: dataUrl(5000, "webp") },
+        }).commit);
+    });
+
+    test("middleName and address may be left out", async () => {
+        const db = visitor().firestore();
+        const regId = doc(collection(db, "registrations")).id;
+        const batch = writeBatch(db);
+        batch.set(doc(db, "utrs", "555555555555"), claim(regId, "visitor1"));
+        batch.set(doc(db, "payment_proofs", regId), proof("visitor1"));
+        const reg = registration("visitor1", "555555555555");
+        delete reg.middleName;
+        delete reg.address;
+        batch.set(doc(db, "registrations", regId), reg);
+        await assertSucceeds(batch.commit());
+    });
+
+    test("signed-out users cannot register", async () => {
+        await assertFails(register(nobody()).commit);
+    });
+
+    test("a registration without its payment proof is refused", async () => {
+        await assertFails(register(visitor(), { skipProof: true }).commit);
+    });
+
+    test("a registration without its UTR claim is refused", async () => {
+        await assertFails(register(visitor(), { skipClaim: true }).commit);
+    });
+
+    test("a proof and a claim without the registration are refused", async () => {
+        await assertFails(register(visitor(), { skipRegistration: true }).commit);
+        await assertFails(register(visitor(), { skipRegistration: true, skipClaim: true }).commit);
+        await assertFails(register(visitor(), { skipRegistration: true, skipProof: true }).commit);
+    });
+
+    test("the UTR claim must be for the registration's own UTR", async () => {
+        await assertFails(register(visitor(), { claimUtr: "111111111111" }).commit);
+    });
+
+    test("the UTR claim must point at this registration", async () => {
+        await assertFails(register(visitor(), { claimRegId: "someOtherId123" }).commit);
+        await assertFails(register(visitor(), { claimRegId: "r1" }).commit);
+    });
+
+    test("the proof must have the registration's id", async () => {
+        await assertFails(register(visitor(), { proofId: "someOtherId123" }).commit);
+    });
+
+    test("every document must carry the visitor's own uid", async () => {
+        await assertFails(register(visitor(), { owner: "visitor2" }).commit);
+        await assertFails(register(visitor(), { regExtra: { uid: "visitor2" } }).commit);
+        await assertFails(register(visitor(), { proofExtra: { uid: "visitor2" } }).commit);
+        await assertFails(register(visitor(), { claimExtra: { uid: "visitor2" } }).commit);
+    });
+
+    test("the UTR must be exactly 12 digits", async () => {
+        for (const bad of ["12345", "12345678901", "1234567890123", "12345678901a", "ABCDEFGHIJKL", " 12345678901"]) {
+            await assertFails(register(visitor(), { utr: bad }).commit);
+        }
+    });
+
+    test("the status must start as pending", async () => {
+        for (const status of ["verified", "rejected", "paid", ""]) {
+            await assertFails(register(visitor(), { regExtra: { status } }).commit);
+        }
+        const db = visitor().firestore();
+        const regId = doc(collection(db, "registrations")).id;
+        const batch = writeBatch(db);
+        batch.set(doc(db, "utrs", UTR), claim(regId, "visitor1"));
+        batch.set(doc(db, "payment_proofs", regId), proof("visitor1"));
+        const reg = registration("visitor1", UTR);
+        delete reg.status;
+        batch.set(doc(db, "registrations", regId), reg);
+        await assertFails(batch.commit());
+    });
+
+    test("extra keys are refused in each document", async () => {
+        await assertFails(register(visitor(), { regExtra: { isPaid: true } }).commit);
+        await assertFails(register(visitor(), { proofExtra: { note: "hi" } }).commit);
+        await assertFails(register(visitor(), { claimExtra: { amount: 500 } }).commit);
+    });
+
+    test("invalid registration fields are refused", async () => {
+        for (const bad of [
+            { phone: "12345" },
+            { phone: "98765432100" },
+            { email: "not-an-email" },
+            { email: "a@b.c".padStart(255, "x") },
+            { firstName: "" },
+            { lastName: "" },
+            { firstName: "x".repeat(51) },
+            { gender: "" },
+            { address: "x".repeat(501) },
+            { zonalAddress: "" },
+            { utr: 123456789012 },
+            { createdAt: new Date(0) },
+        ]) {
+            await assertFails(register(visitor(), { regExtra: bad }).commit);
+        }
+    });
+
+    test("an oversize payment screenshot is refused", async () => {
+        await assertFails(register(visitor(), { proofExtra: { image: dataUrl(700001) } }).commit);
+    });
+
+    test("the payment proof must be a JPEG, PNG or WebP data URL", async () => {
+        for (const image of [
+            "https://example.com/proof.png",
+            "data:text/html;base64,PHNjcmlwdD4=",
+            "data:image/svg+xml;base64,PHN2Zz4=",
+            "data:image/jpeg;base64,",
+            "data:image/jpeg;base64,not base64!",
+            "",
+            12345,
+        ]) {
+            await assertFails(register(visitor(), { proofExtra: { image } }).commit);
+        }
+        await assertFails(register(visitor(), { proofExtra: { createdAt: new Date(0) } }).commit);
+        await assertFails(register(visitor(), { claimExtra: { createdAt: new Date(0) } }).commit);
+    });
+
+    test("a UTR cannot be used twice, by the same visitor or by another one", async () => {
+        await assertSucceeds(register(visitor()).commit);
+        await assertFails(register(visitor()).commit);
+        await assertFails(register(otherVisitor(), { owner: "visitor2" }).commit);
+        // the UTR seeded for r1 is taken too
+        await assertFails(register(otherVisitor(), { owner: "visitor2", utr: SEEDED_UTR }).commit);
+        // and the failed attempts saved nothing
+        await env.withSecurityRulesDisabled(async (ctx) => {
+            const all = await getDocs(collection(ctx.firestore(), "registrations"));
+            if (all.size !== 2) throw new Error(`expected 2 registrations, found ${all.size}`);
+        });
+    });
+
+    test("another visitor can register with a different UTR", async () => {
+        await assertSucceeds(register(visitor()).commit);
+        await assertSucceeds(register(otherVisitor(), { owner: "visitor2", utr: "210987654321" }).commit);
+    });
+
+    test("a visitor cannot add a proof or a UTR claim to an existing registration", async () => {
+        const db = visitor().firestore();
+        await assertFails(setDoc(doc(db, "payment_proofs/r1"), proof("visitor1")));
+        await assertFails(setDoc(doc(db, "utrs/123123123123"), claim("r1", "visitor1")));
+    });
+
+    test("after an organiser frees a UTR, a new registration can use it but the old one cannot reclaim it", async () => {
+        await assertSucceeds(deleteDoc(doc(admin().firestore(), `utrs/${SEEDED_UTR}`)));
+        await assertFails(setDoc(doc(visitor().firestore(), `utrs/${SEEDED_UTR}`), claim("r1", "visitor1")));
+        await assertSucceeds(register(otherVisitor(), { owner: "visitor2", utr: SEEDED_UTR }).commit);
+    });
+});
+
+describe("reading and changing registrations, proofs and UTR claims", () => {
+    const paths = ["registrations/r1", "payment_proofs/r1", `utrs/${SEEDED_UTR}`];
+    const collections = ["registrations", "payment_proofs", "utrs"];
+
+    test("visitors (even the owner) and signed-out users cannot read or list them", async () => {
+        for (const ctx of [visitor(), otherVisitor(), nobody()]) {
+            const db = ctx.firestore();
+            for (const p of paths) await assertFails(getDoc(doc(db, p)));
+            for (const c of collections) await assertFails(getDocs(collection(db, c)));
+        }
+    });
+
+    test("a visitor cannot read back their own fresh registration", async () => {
+        const { regId, commit } = register(visitor());
+        await assertSucceeds(commit);
+        const db = visitor().firestore();
+        await assertFails(getDoc(doc(db, "registrations", regId)));
+        await assertFails(getDoc(doc(db, "payment_proofs", regId)));
+        await assertFails(getDoc(doc(db, "utrs", UTR)));
+    });
+
+    test("visitors cannot change or delete them", async () => {
+        const db = visitor().firestore();
+        await assertFails(updateDoc(doc(db, "registrations/r1"), { status: "verified" }));
+        await assertFails(updateDoc(doc(db, "registrations/r1"), { firstName: "x" }));
+        await assertFails(updateDoc(doc(db, "payment_proofs/r1"), { image: dataUrl(100) }));
+        await assertFails(updateDoc(doc(db, `utrs/${SEEDED_UTR}`), { registrationId: "r2" }));
+        for (const p of paths) await assertFails(deleteDoc(doc(db, p)));
+    });
+
+    test("organisers can read and list them", async () => {
+        const db = admin().firestore();
+        for (const p of paths) await assertSucceeds(getDoc(doc(db, p)));
+        for (const c of collections) await assertSucceeds(getDocs(collection(db, c)));
+    });
+
+    test("organisers can set the status to verified, rejected or back to pending", async () => {
+        const db = admin().firestore();
+        await assertSucceeds(updateDoc(doc(db, "registrations/r1"), { status: "verified" }));
+        await assertSucceeds(updateDoc(doc(db, "registrations/r1"), { status: "rejected" }));
+        await assertSucceeds(updateDoc(doc(db, "registrations/r1"), { status: "pending" }));
+    });
+
+    test("organisers cannot set any other status or change other fields", async () => {
+        const db = admin().firestore();
+        await assertFails(updateDoc(doc(db, "registrations/r1"), { status: "paid" }));
+        await assertFails(updateDoc(doc(db, "registrations/r1"), { firstName: "Changed" }));
+        await assertFails(updateDoc(doc(db, "registrations/r1"), { utr: "111111111111" }));
+        await assertFails(updateDoc(doc(db, "registrations/r1"), { status: "verified", phone: "1111111111" }));
+        await assertFails(updateDoc(doc(db, "registrations/r1"), { note: "looks fine" }));
+    });
+
+    test("organisers cannot change proofs or UTR claims", async () => {
+        const db = admin().firestore();
+        await assertFails(updateDoc(doc(db, "payment_proofs/r1"), { image: dataUrl(100) }));
+        await assertFails(updateDoc(doc(db, `utrs/${SEEDED_UTR}`), { registrationId: "r2" }));
+    });
+
+    test("organisers can delete them", async () => {
+        const db = admin().firestore();
+        for (const p of paths) await assertSucceeds(deleteDoc(doc(db, p)));
     });
 });
 
@@ -76,57 +338,35 @@ describe("zonals", () => {
         const db = visitor().firestore();
         await assertFails(addDoc(collection(db, "zonals"), { name: "Pune", qr: null }));
         await assertFails(updateDoc(doc(db, "zonals/z1"), { name: "Hacked" }));
+        await assertFails(updateDoc(doc(db, "zonals/z1"), { qr: dataUrl(1000, "png") }));
         await assertFails(deleteDoc(doc(db, "zonals/z1")));
+        await assertFails(addDoc(collection(nobody().firestore(), "zonals"), { name: "Pune", qr: null }));
     });
 
-    test("organisers can add, change and delete them", async () => {
+    test("organisers can add, change and delete them, with a QR image up to 300000 characters", async () => {
         const db = admin().firestore();
         await assertSucceeds(addDoc(collection(db, "zonals"), { name: "Pune", qr: null }));
+        await assertSucceeds(addDoc(collection(db, "zonals"), { name: "Delhi" }));
         await assertSucceeds(updateDoc(doc(db, "zonals/z1"), { name: "Mumbai West" }));
+        await assertSucceeds(updateDoc(doc(db, "zonals/z1"), { qr: dataUrl(250000, "png") }));
+        await assertSucceeds(updateDoc(doc(db, "zonals/z1"), { qr: dataUrl(300000) }));
+        await assertSucceeds(updateDoc(doc(db, "zonals/z1"), { qr: null }));
         await assertSucceeds(deleteDoc(doc(db, "zonals/z1")));
+    });
+
+    test("organisers cannot store an oversize or non-image QR", async () => {
+        const db = admin().firestore();
+        await assertFails(updateDoc(doc(db, "zonals/z1"), { qr: dataUrl(300001) }));
+        await assertFails(updateDoc(doc(db, "zonals/z1"), { qr: "https://example.com/qr.png" }));
+        await assertFails(updateDoc(doc(db, "zonals/z1"), { qr: "data:image/svg+xml;base64,PHN2Zz4=" }));
     });
 
     test("organisers cannot store malformed zonals", async () => {
         const db = admin().firestore();
         await assertFails(addDoc(collection(db, "zonals"), { name: "" }));
+        await assertFails(addDoc(collection(db, "zonals"), { name: "x".repeat(61) }));
+        await assertFails(addDoc(collection(db, "zonals"), { qr: null }));
         await assertFails(addDoc(collection(db, "zonals"), { name: "Pune", extra: true }));
-    });
-});
-
-describe("registrations", () => {
-    test("a signed-in visitor can register", async () => {
-        await assertSucceeds(addDoc(collection(visitor().firestore(), "registrations"), registration()));
-    });
-
-    test("signed-out users cannot register", async () => {
-        await assertFails(addDoc(collection(nobody().firestore(), "registrations"), registration()));
-    });
-
-    test("invalid registrations are refused", async () => {
-        const db = visitor().firestore();
-        for (const bad of [
-            { phone: "12345" },
-            { email: "not-an-email" },
-            { firstName: "" },
-            { uid: "visitor2" },
-            { paymentProofPath: "payment_proofs/visitor2/x.png" },
-            { createdAt: new Date(0) },
-            { isPaid: true },
-        ]) {
-            await assertFails(addDoc(collection(db, "registrations"), registration("visitor1", bad)));
-        }
-    });
-
-    test("visitors cannot read, list, change or delete registrations", async () => {
-        const db = visitor().firestore();
-        await assertFails(getDoc(doc(db, "registrations/r1")));
-        await assertFails(getDocs(collection(db, "registrations")));
-        await assertFails(updateDoc(doc(db, "registrations/r1"), { firstName: "x" }));
-        await assertFails(deleteDoc(doc(db, "registrations/r1")));
-    });
-
-    test("organisers can read registrations", async () => {
-        await assertSucceeds(getDocs(collection(admin().firestore(), "registrations")));
     });
 });
 
@@ -135,30 +375,11 @@ describe("admins", () => {
         await assertSucceeds(getDoc(doc(admin().firestore(), "admins/organiser1")));
         await assertSucceeds(getDoc(doc(visitor().firestore(), "admins/visitor1")));
         await assertFails(getDoc(doc(visitor().firestore(), "admins/organiser1")));
+        await assertFails(getDoc(doc(nobody().firestore(), "admins/organiser1")));
+        await assertFails(getDocs(collection(visitor().firestore(), "admins")));
         await assertFails(getDocs(collection(admin().firestore(), "admins")));
         await assertFails(setDoc(doc(visitor().firestore(), "admins/visitor1"), {}));
         await assertFails(setDoc(doc(admin().firestore(), "admins/visitor1"), {}));
-    });
-});
-
-describe("storage", () => {
-    test("a visitor can upload a payment proof only into their own folder", async () => {
-        const s = visitor().storage();
-        await assertSucceeds(uploadBytes(ref(s, "payment_proofs/visitor1/new.png"), PNG, { contentType: "image/png" }));
-        await assertFails(uploadBytes(ref(s, "payment_proofs/visitor2/new.png"), PNG, { contentType: "image/png" }));
-        await assertFails(uploadBytes(ref(s, "payment_proofs/visitor1/run.html"), PNG, { contentType: "text/html" }));
-        await assertFails(uploadBytes(ref(nobody().storage(), "payment_proofs/visitor1/x.png"), PNG, { contentType: "image/png" }));
-    });
-
-    test("payment proofs are readable only by organisers", async () => {
-        await assertFails(getBytes(ref(visitor().storage(), "payment_proofs/visitor1/old.png")));
-        await assertFails(getBytes(ref(otherVisitor().storage(), "payment_proofs/visitor1/old.png")));
-        await assertSucceeds(getBytes(ref(admin().storage(), "payment_proofs/visitor1/old.png")));
-    });
-
-    test("QR codes are public to read and only organisers can upload them", async () => {
-        await assertSucceeds(getBytes(ref(nobody().storage(), "qrcodes/mumbai.png")));
-        await assertFails(uploadBytes(ref(visitor().storage(), "qrcodes/fake.png"), PNG, { contentType: "image/png" }));
-        await assertSucceeds(uploadBytes(ref(admin().storage(), "qrcodes/pune.png"), PNG, { contentType: "image/png" }));
+        await assertFails(deleteDoc(doc(admin().firestore(), "admins/organiser1")));
     });
 });

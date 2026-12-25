@@ -1,17 +1,19 @@
 # Techfest Hospitality Portal
 
 A web app for the hospitality team of a college tech fest that runs zonal rounds in several cities. Participants
-pick their zonal city and register for accommodation. Organisers manage the zonals (add, edit and delete them)
-from an admin panel; the form's city list is those zonals, and a zonal without a payment QR code cannot be
-registered for until one is added. Data lives in Firebase Firestore, and visitors are signed in anonymously
-with Firebase Auth.
+pick their zonal city, pay with the zonal's UPI QR code and register for accommodation with their payment
+screenshot and UPI transaction ID. Organisers manage the zonals (add, edit and delete them) and check the
+registrations from an admin panel; the form's city list is those zonals, and a zonal without a payment QR code
+cannot be registered for until one is added. Visitors are signed in anonymously with Firebase Auth.
 
-Built with React 19, Vite, Tailwind CSS and Firebase.
+Built with React 19, Vite, Tailwind CSS and Firebase. It runs on Firebase's free Spark plan: everything,
+including payment screenshots and QR codes, is stored in Firestore, so the project needs no billing account
+and Cloud Storage is not used.
 
 ## Run it locally
 
-1. Create a Firebase project with Firestore and Storage, and turn on two sign-in methods: Anonymous (for
-   visitors) and Email/Password (for organisers).
+1. Create a Firebase project (the free Spark plan is enough), add a Firestore database and a web app, and turn
+   on two sign-in methods: Anonymous (for visitors) and Email/Password (for organisers).
 2. Copy `.env.example` to `.env.local` and fill in your project's web-app settings.
 3. Install and start:
 
@@ -22,35 +24,52 @@ npm run dev
 
 `npm run build` writes a production build to `dist/`.
 
+## How payments are checked
+
+The portal does not take payments itself; participants pay the zonal's UPI QR code in their own payment app.
+To register they then give:
+
+- a screenshot of the payment, which the browser shrinks to a small JPEG before saving it;
+- the 12-digit UPI transaction ID (UTR) from their payment app. Each UTR can be used for one registration only,
+  so the same payment cannot be submitted twice.
+
+Every registration starts as "pending". Organisers open it in the admin panel, look at the screenshot, find the
+UTR in the bank account's statement and mark the registration verified or rejected. A screenshot alone is easy
+to fake; the UTR on the statement is the real check.
+
 ## Security
 
 Visitors are signed in anonymously and can only submit registrations. Organisers sign in with email and password
-through the "Manage Zonals" button, and only organisers can change zonals or see registrations and payment proofs.
-The rules that enforce this are in `firestore.rules` and `storage.rules`, and `tests/rules.test.js` checks them on
-the Firebase emulators (`npm run test:rules`, needs Java; CI runs it on every push).
+through the "Manage Zonals" button, and only organisers can change zonals or see registrations, screenshots and
+UTRs; they can change a registration's status but nothing else in it. The rules that enforce this are in
+`firestore.rules`, and `tests/rules.test.js` checks them on the Firebase emulator (`npm run test:rules`, needs
+Java; CI runs it on every push).
 
 To make someone an organiser:
 
 1. Firebase console, Authentication: add a user with their email and a password.
 2. Firestore: create a document `admins/<that user's UID>` (any content, for example `{ "name": "..." }`).
 
-Deploy the rules (the console's own default rules are replaced; the first Storage deploy asks to let Storage read
-Firestore, which the organiser check needs):
+Deploy the rules (the console's own default rules are replaced):
 
 ```
 npx firebase-tools login
-npx firebase-tools deploy --only firestore:rules,storage --project <your-project-id>
+npx firebase-tools deploy --only firestore:rules --project <your-project-id>
 ```
 
-Registrations store the path of the payment proof (`payment_proofs/<uid>/...`), not a public link; organisers open
-it from the Storage page of the console.
+## Free plan limits
+
+The Spark plan cannot be charged; if a daily limit is reached, the app stops working until the next day. The
+limits that matter here are 1 GiB of stored data (a screenshot is kept under about 450 KB, so several thousand
+registrations fit), 20,000 writes and 50,000 reads a day.
 
 ## Files
 
 ```
-src/App.jsx    the whole app: registration form, zonal list, admin panel, modals and toasts
-src/main.jsx   entry point
-firestore.rules, storage.rules   who may read and write what
-tests/rules.test.js              tests for the rules (Firebase emulators)
-index.html     page shell
+src/App.jsx           the app: registration form, zonal list, organiser panel, modals and toasts
+src/image.js          shrinks a screenshot or QR image to a small JPEG before it is saved
+src/main.jsx          entry point
+firestore.rules       who may read and write what
+tests/rules.test.js   tests for the rules (Firebase emulator)
+index.html            page shell
 ```
