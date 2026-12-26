@@ -7,6 +7,7 @@ import { addDoc, collection, deleteDoc, doc, getDoc, onSnapshot, orderBy, query,
     writeBatch } from "firebase/firestore";
 import { csvFileName, registrationsCsv } from "./csv.js";
 import { auth, db, registrationClosedRef } from "./firebase.js";
+import { statusEmailLink } from "./email.js";
 import { compressImage } from "./image.js";
 import InputField from "./InputField.jsx";
 import Modal from "./Modal.jsx";
@@ -418,11 +419,18 @@ function Registrations({ registrations, status, onRetry, isClosed, zonals, showT
             className={`px-2 py-1 rounded-lg border ${colours} aria-disabled:opacity-40 aria-disabled:hover:bg-transparent aria-disabled:cursor-default`}>{label}</button>
     );
 
+    // Opens the organiser's own email app; only for registrations whose payment has been checked.
+    const renderEmailLink = (r) => {
+        const link = statusEmailLink(r);
+        return link && <a href={link} aria-label={`Email participant: ${fullName(r)}`} className="px-2 py-1 border rounded-lg hover:bg-slate-100">Email participant</a>;
+    };
+
     const renderActions = (r, className) => (
         <div className={className}>
             <button onClick={() => openProof(r)} aria-label={`View screenshot: ${fullName(r)}`} className="px-2 py-1 border rounded-lg hover:bg-slate-100">View screenshot</button>
             {renderStatusButton(r, "verified", "Mark verified", "border-green-600 text-green-700 hover:bg-green-50")}
             {renderStatusButton(r, "rejected", "Mark rejected", "border-red-600 text-red-700 hover:bg-red-50")}
+            {renderEmailLink(r)}
             <button onClick={() => setToDelete(r)} aria-label={`Delete registration: ${fullName(r)}`} className="px-2 py-1 border rounded-lg hover:bg-slate-100">Delete</button>
         </div>
     );
