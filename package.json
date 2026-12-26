@@ -5,6 +5,9 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "dev:local": "vite --mode emulator",
+    "seed:emulators": "node scripts/seed-emulator.js",
+    "emulators": "npx --yes firebase-tools@16.0.1 emulators:start --only auth,firestore --project demo-techfest",
     "build": "vite build",
     "lint": "eslint .",
     "preview": "vite preview",

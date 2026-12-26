@@ -3,8 +3,8 @@
 A web app for the hospitality team of a college tech fest that runs zonal rounds in several cities. Participants
 pick their zonal city, pay with the zonal's UPI QR code and register for accommodation with their payment
 screenshot and UPI transaction ID. Organisers manage the zonals (add, edit and delete them) and check the
-registrations from an admin panel; the form's city list is those zonals, and a zonal without a payment QR code
-cannot be registered for until one is added. Visitors are signed in anonymously with Firebase Auth.
+registrations from an organiser panel; the form's city list is those zonals, and a zonal without a payment QR code
+cannot be registered for until one is added.
 
 Built with React 19, Vite, Tailwind CSS and Firebase. It runs on Firebase's free Spark plan: everything,
 including payment screenshots and QR codes, is stored in Firestore, so the project needs no billing account
@@ -24,6 +24,16 @@ npm run dev
 
 `npm run build` writes a production build to `dist/`.
 
+To try everything without a Firebase project or real data, use the emulators (needs Java), each in its own terminal:
+
+```
+npm run emulators
+npm run seed:emulators
+npm run dev:local
+```
+
+The seed script adds two zonals and a local organiser, and prints that organiser's sign-in.
+
 ## How payments are checked
 
 The portal does not take payments itself; participants pay the zonal's UPI QR code in their own payment app.
@@ -39,19 +49,24 @@ screenshot alone is easy to fake; the UTR on the statement is the real check. Th
 email or UTR, filter by status and zonal, and download the registrations it shows as a CSV file for a
 spreadsheet (format the UTR column as a number to see all 12 digits in Excel).
 
+If a participant's UTR is refused although it is theirs, someone else entered it first, perhaps by mistake. Find that
+registration by its UTR and check it; deleting it from the panel frees the UTR. The same tab closes and reopens
+registration.
+
 ## Security
 
-Visitors are signed in anonymously and can only submit registrations. Organisers sign in with email and password
-through the "Manage Zonals" button, and only organisers can change zonals or see registrations, screenshots and
-UTRs; they can change a registration's status but nothing else in it. The rules check each registration's
+Visitors get an anonymous account when they submit the form, and each account can register once. Organisers sign in with email and password
+through the "Organiser Panel" button, and only organisers can change zonals or see registrations, screenshots and
+UTRs; they can change a registration's status but nothing else in it, or delete it. The rules check each registration's
 fields, but not that its zonal exists or has a payment QR code; only the form checks that. The rules that
-enforce all this are in
-`firestore.rules`, and `tests/rules.test.js` checks them on the Firebase emulator (`npm run test:rules`, needs
-Java; CI runs it on every push).
+enforce all this are in `firestore.rules`, and `tests/rules.test.js` checks them on the Firebase emulator
+(`npm run test:rules`, needs Java; CI runs it on every push).
 
 To make someone an organiser:
 
-1. Firebase console, Authentication: add a user with their email and a password.
+1. Firebase console, Authentication: add a user with their email and a password. If the console says the email
+   already exists, delete that user and add it again: anyone can create an account with someone else's address, and
+   the old password would keep working.
 2. Firestore: create a document `admins/<that user's UID>` (any content, for example `{ "name": "..." }`).
 
 Deploy the rules (the console's own default rules are replaced):
@@ -87,8 +102,18 @@ npx --yes firebase-tools@16.0.1 emulators:start --only hosting --project demo-te
 ## Free plan limits
 
 The Spark plan cannot be charged; if a daily limit is reached, the app stops working until the next day. The
-limits that matter here are 1 GiB of stored data (a screenshot is kept under about 450 KB, so several thousand
-registrations fit), 20,000 writes and 50,000 reads a day.
+limits that matter here are:
+
+- 1 GiB of stored data. A screenshot takes at most about 200 KB, so roughly 5,000 registrations fit. Full storage does
+  not reset the next day; delete old registrations in the organiser panel.
+- 20,000 writes a day; a registration uses 3.
+- 50,000 reads a day. Each page visit reads every zonal once, and opening the Registrations tab reads every
+  registration once until the page is reloaded.
+- About 100 new anonymous accounts an hour from one network, so on a busy campus Wi-Fi some participants may be asked
+  to switch to mobile data.
+
+One account can register once and screenshots are small, which makes flooding the form slow, but no free setting stops
+a determined attacker on many networks. If it happens, close registration in the organiser panel.
 
 Hosting on the Spark plan includes 10 GB of storage for the site's files and 360 MB of data transfer a day (the
 Hosting documentation gives the transfer limit as 10 GB a month). A first visit downloads about 250 KB from
@@ -98,12 +123,17 @@ day; payment screenshots and QR codes come from Firestore, not from Hosting.
 ## Files
 
 ```
-src/App.jsx           the app: registration form, zonal list, organiser panel, modals and toasts
+src/App.jsx           the registration form
+src/OrganiserPanel.jsx  sign-in, zonals and registrations for organisers; loaded when it is opened
+src/firebase.js       Firebase setup, live data and saving a registration
+src/InputField.jsx, src/Modal.jsx  shared form field and dialog
+src/csv.js            the registrations CSV export
 src/image.js          shrinks a screenshot or QR image to a small JPEG before it is saved
 src/main.jsx          entry point
 firestore.rules       who may read and write what
 firebase.json         Firestore rules, Hosting and emulator settings
 .firebaserc           the Firebase project that deploy uses
-tests/rules.test.js   tests for the rules (Firebase emulator)
+tests/                tests for the rules (Firebase emulator) and the CSV export
+scripts/seed-emulator.js  data for trying the app on the emulators
 index.html            page shell
 ```

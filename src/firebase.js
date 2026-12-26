@@ -1,0 +1,99 @@
+// Everything the registration form needs from Firebase. App.jsx imports this file on demand, so the form can be
+// drawn before the Firebase SDK (most of the app's JavaScript) has downloaded.
+
+import { initializeApp } from "firebase/app";
+import { browserLocalPersistence, browserSessionPersistence, connectAuthEmulator, indexedDBLocalPersistence,
+    initializeAuth, onAuthStateChanged, signInAnonymously, signOut } from "firebase/auth";
+import { collection, connectFirestoreEmulator, doc, getDoc, getFirestore, onSnapshot, serverTimestamp,
+    writeBatch } from "firebase/firestore";
+
+const firebaseConfig = {
+    apiKey: import.meta.env.VITE_FIREBASE_API_KEY,
+    authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN,
+    projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID,
+    storageBucket: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET,
+    messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID,
+    appId: import.meta.env.VITE_FIREBASE_APP_ID,
+    measurementId: import.meta.env.VITE_FIREBASE_MEASUREMENT_ID,
+};
+
+if (!firebaseConfig.apiKey || firebaseConfig.apiKey === "YOUR_API_KEY") {
+    alert("CRITICAL ERROR: Firebase is not configured.");
+    throw new Error("Firebase is not configured.");
+}
+
+const app = initializeApp(firebaseConfig);
+
+// getAuth() would also set up pop-up sign-in, which this app does not use; on phones that downloads extra Google
+// scripts on every visit. The persistence list is the one getAuth() uses, so existing sign-ins are kept.
+export const auth = initializeAuth(app, {
+    persistence: [indexedDBLocalPersistence, browserLocalPersistence, browserSessionPersistence],
+});
+
+export const db = getFirestore(app);
+
+// npm run dev:local uses the Firebase emulators, so the whole app can be tried without touching real data.
+if (import.meta.env.DEV && import.meta.env.MODE === "emulator") {
+    connectAuthEmulator(auth, "http://127.0.0.1:9099");
+    connectFirestoreEmulator(db, "127.0.0.1", 8080);
+}
+
+/** The document whose existence closes registration (see firestore.rules). */
+export const registrationClosedRef = doc(db, "settings", "registrationClosed");
+
+/**
+ * Reports every change of user. Organisers are the users listed in /admins (see firestore.rules). Visitors have no
+ * account until they submit (see submitRegistration). Returns a function that stops watching.
+ */
+export function watchSession(onUser, onAdmin) {
+    return onAuthStateChanged(auth, async (user) => {
+        onUser(user);
+        if (!user || user.isAnonymous) {
+            onAdmin(false);
+            return;
+        }
+        try {
+            onAdmin((await getDoc(doc(db, "admins", user.uid))).exists());
+        } catch {
+            onAdmin(false);
+        }
+    });
+}
+
+/** Live list of all zonals. Returns a function that stops watching. */
+export function watchZonals(onZonals, onError) {
+    return onSnapshot(collection(db, "zonals"), (snapshot) => {
+        onZonals(snapshot.docs.map((d) => ({ id: d.id, ...d.data() })));
+    }, onError);
+}
+
+/** Live answer to "is registration closed?". Returns a function that stops watching. */
+export function watchRegistrationClosed(onClosed) {
+    return onSnapshot(registrationClosedRef, (snapshot) => onClosed(snapshot.exists()),
+        (error) => console.error("Error checking whether registration is open:", error));
+}
+
+/**
+ * Saves a registration in one batch, so firestore.rules can check all three documents together: the UTR doc makes
+ * each UPI transaction usable once, and the screenshot is kept apart from the registration (only organisers can read
+ * either).
+ *
+ * The visitor gets an anonymous account here and not on page load, because Firebase allows only about 100 new accounts
+ * an hour from one network, and a campus shares one. Each account can register once, so it is signed out afterwards:
+ * the next person on this device, or a corrected second try, then gets a new one.
+ */
+export async function submitRegistration(registration, paymentProof) {
+    await auth.authStateReady();
+    const { uid } = auth.currentUser ?? (await signInAnonymously(auth)).user;
+    const batch = writeBatch(db);
+    batch.set(doc(db, "utrs", registration.utr), { registrationId: uid, uid, createdAt: serverTimestamp() });
+    batch.set(doc(db, "payment_proofs", uid), { image: paymentProof, uid, createdAt: serverTimestamp() });
+    batch.set(doc(db, "registrations", uid), { ...registration, uid, createdAt: serverTimestamp(), status: "pending" });
+    try {
+        await batch.commit();
+    } catch (error) {
+        if (error?.code === "permission-denied") await signOut(auth);
+        throw error;
+    }
+    await signOut(auth);
+}

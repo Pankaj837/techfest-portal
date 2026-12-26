@@ -1,8 +1,9 @@
 // CSV export of registrations for the organiser panel. Pure functions, so they can be tested with node:test.
 
-// A cell starting with one of these is run as a formula by Excel, LibreOffice and Google Sheets (CSV injection);
-// tab and carriage return are on the list because some spreadsheets strip them and then see what follows.
-const FORMULA_START = /^[=+\-@\t\r]/;
+// A cell starting with one of these (or their full-width forms) is run as a formula by Excel, LibreOffice and Google
+// Sheets (CSV injection). Leading spaces, line breaks and invisible characters are skipped, because some spreadsheets
+// strip them and then see what follows.
+const FORMULA_START = /^[\s\u200b]*[=+\-@\uFF1D\uFF0B\uFF0D\uFF20]/;
 
 // Excel reads a file as UTF-8 only when it starts with a byte order mark; without it, names in Indian
 // scripts and accented letters come out garbled.
@@ -10,11 +11,14 @@ export const BOM = "\uFEFF";
 
 const pad = (n) => String(n).padStart(2, "0");
 
-/** A single CSV field: quoted when needed, with spreadsheet formulas neutralised by a leading single quote. */
+/**
+ * A single CSV field, with spreadsheet formulas neutralised by a leading single quote. Always quoted, so a semicolon in a
+ * field cannot start a new cell in spreadsheets that use semicolons as separators.
+ */
 export function csvCell(value) {
     let text = value === null || value === undefined ? "" : String(value);
     if (FORMULA_START.test(text)) text = `'${text}`;
-    return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+    return `"${text.replace(/"/g, '""')}"`;
 }
 
 /** Rows (arrays of values) as CSV text with CRLF line endings, as RFC 4180 describes. */

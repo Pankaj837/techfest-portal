@@ -9,4 +9,103 @@
   button:not(:disabled) {
     cursor: pointer;
   }
+
+  :focus-visible {
+    outline: 2px solid #a78bfa;
+    outline-offset: 2px;
+  }
+
+  .light-panel :focus-visible {
+    outline-color: #4f46e5;
+  }
+}
+
+.portal-container {
+  min-height: 100vh; font-family: 'Inter', sans-serif;
+  background-image: radial-gradient(circle at 50% 0%, #1d1240, #0a0519 70%);
+  background-size: cover; background-position: center; background-attachment: fixed;
+  padding: 2rem 1rem;
+}
+
+header h1 { font-family: 'Orbitron', sans-serif; color: #e0e0ff; text-shadow: 0 0 5px #fff, 0 0 10px #fff, 0 0 15px #007bff, 0 0 20px #007bff; }
+
+header p { color: #a7a7ff; }
+
+.form-card {
+  background-color: rgba(20, 20, 30, 0.8); padding: 2.5rem; border-radius: 1.5rem;
+  box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.4); border: 1px solid rgba(100, 100, 255, 0.2);
+  backdrop-filter: blur(10px);
+}
+
+.form-section { border-bottom: 1px solid rgba(100, 100, 255, 0.2); padding-bottom: 2rem; margin-bottom: 2rem; }
+
+.form-card > fieldset:last-of-type { border-bottom: none; margin-bottom: 0; }
+
+legend { font-size: 1.25rem; font-weight: 700; font-family: 'Orbitron', sans-serif; color: #e0e0ff; margin-bottom: 1.5rem; }
+
+.input-field label { display: block; font-weight: 500; color: #d1d5db; margin-bottom: 0.5rem; }
+
+input, select, textarea {
+  width: 100%; padding: 0.75rem 1rem; border-radius: 0.5rem;
+  border: 1px solid rgba(100, 100, 255, 0.3); background-color: rgba(10, 5, 25, 0.5);
+  transition: all 0.2s ease-in-out; color: #e0e0ff;
+}
+
+/* The transparent outline becomes visible in Windows high-contrast mode, where box shadows are not drawn. */
+input:focus, select:focus, textarea:focus { outline: 2px solid transparent; outline-offset: 2px; border-color: #a78bfa; box-shadow: 0 0 0 2px #a78bfa; }
+
+input::placeholder, textarea::placeholder { color: #9ca3af; }
+
+input[type="file"] { padding: 0.5rem; }
+
+.light-panel { color: #0f172a; color-scheme: light; }
+.light-panel .input-field label { color: #334155; }
+.light-panel input, .light-panel select { color: #0f172a; background-color: white; border-color: #cbd5e1; }
+.light-panel input:focus, .light-panel select:focus { border-color: #7c3aed; box-shadow: 0 0 0 2px #7c3aed; }
+.light-panel input::placeholder { color: #64748b; }
+
+.error-text { color: #f87171; font-size: 0.875rem; margin-top: 0.25rem; }
+
+.light-panel .error-text { color: #b91c1c; }
+
+.has-error { border-color: #f87171 !important; }
+
+.hint-text { color: #9ca3af; font-size: 0.75rem; margin-top: 0.25rem; }
+
+.qr-container { display: flex; flex-direction: column; align-items: center; justify-content: center; border: 2px dashed rgba(100, 100, 255, 0.3); border-radius: 1rem; padding: 1rem; min-height: 250px; text-align: center; color: #9ca3af; }
+
+.qr-code { width: 170px; height: 170px; object-fit: contain; border-radius: 0.5rem; background: white; padding: 5px; }
+
+.qr-container p { font-weight: 500; margin-top: 1rem; color: #d1d5db; }
+
+.form-footer { display: flex; justify-content: flex-end; padding-top: 1rem; }
+
+.submit-button {
+  background: linear-gradient(90deg, #7c3aed, #4f46e5); color: white;
+  font-family: 'Orbitron', sans-serif; font-weight: 700;
+  padding: 0.875rem 2rem; border-radius: 0.5rem; border: none;
+  box-shadow: 0 0 20px rgba(124, 58, 237, 0.5); transition: all 0.2s ease-in-out;
+}
+
+.submit-button:hover { transform: translateY(-3px) scale(1.05); box-shadow: 0 0 30px rgba(124, 58, 237, 0.8); }
+
+.submit-button:disabled { background: #374151; cursor: wait; box-shadow: none; }
+
+.admin-button { background-color: rgba(30, 30, 50, 0.5); color: white; border: 1px solid rgba(100, 100, 255, 0.3); padding: 0.5rem 1rem; border-radius: 0.5rem; font-weight: 500; transition: all 0.2s; }
+
+.admin-button:hover { background-color: rgba(50, 50, 70, 0.8); }
+
+@keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }
+.animate-fade-in { animation: fade-in 0.2s ease-out; }
+
+@keyframes slide-in { from { transform: translateX(100%); opacity: 0; } to { transform: translateX(0); opacity: 1; } }
+.animate-slide-in { animation: slide-in 0.3s ease-out forwards; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, ::before, ::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+
+  .submit-button:hover { transform: none; }
 }

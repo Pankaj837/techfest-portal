@@ -59,8 +59,8 @@ function claim(regId, uid, extra = {}) {
 // Options change one piece so a test can check that the rules refuse it.
 function register(ctx, opts = {}) {
     const db = ctx.firestore();
-    const regId = opts.regId ?? doc(collection(db, "registrations")).id;
     const owner = opts.owner ?? "visitor1";
+    const regId = opts.regId ?? owner;
     const utr = opts.utr ?? UTR;
     const batch = writeBatch(db);
     if (!opts.skipClaim) {
@@ -106,19 +106,49 @@ describe("registering (one batch: UTR claim + payment proof + registration)", ()
         await assertSucceeds(register(visitor()).commit);
     });
 
-    test("a payment screenshot of about 650 KB is accepted, and exactly 700000 characters too", async () => {
-        await assertSucceeds(register(visitor(), { proofExtra: { image: dataUrl(650000) } }).commit);
-        await assertSucceeds(register(visitor(), {
-            utr: "123456789013", proofExtra: { image: dataUrl(700000, "png") },
+    test("a payment screenshot of up to 250000 characters is accepted, as JPEG, PNG or WebP", async () => {
+        await assertSucceeds(register(visitor(), { proofExtra: { image: dataUrl(200000) } }).commit);
+        await assertSucceeds(register(otherVisitor(), {
+            owner: "visitor2", utr: "123456789013", proofExtra: { image: dataUrl(250000, "png") },
         }).commit);
-        await assertSucceeds(register(visitor(), {
-            utr: "123456789014", proofExtra: { image: dataUrl(5000, "webp") },
+        await assertSucceeds(register(env.authenticatedContext("visitor3"), {
+            owner: "visitor3", utr: "123456789014", proofExtra: { image: dataUrl(5000, "webp") },
         }).commit);
+    });
+
+    test("one account can register only once, and only under its own uid", async () => {
+        await assertFails(register(visitor(), { regId: "someOtherId123" }).commit);
+        await assertSucceeds(register(visitor()).commit);
+        await assertFails(register(visitor(), { utr: "123456789013" }).commit);
+    });
+
+    test("a deleted registration cannot be brought back around its leftover proof", async () => {
+        await assertSucceeds(register(visitor()).commit);
+        await assertSucceeds(deleteDoc(doc(admin().firestore(), "registrations/visitor1")));
+        await assertFails(register(visitor(), { utr: "123456789013" }).commit);
+        await assertFails(register(visitor(), { utr: "123456789013", skipProof: true }).commit);
+    });
+
+    test("after an organiser deletes all three documents, the same visitor and UTR can register again", async () => {
+        await assertSucceeds(register(visitor()).commit);
+        const db = admin().firestore();
+        const batch = writeBatch(db);
+        for (const p of ["registrations/visitor1", "payment_proofs/visitor1", `utrs/${UTR}`]) batch.delete(doc(db, p));
+        await assertSucceeds(batch.commit());
+        await assertSucceeds(register(visitor()).commit);
+    });
+
+    test("nobody can register while registration is closed", async () => {
+        const closed = doc(admin().firestore(), "settings/registrationClosed");
+        await assertSucceeds(setDoc(closed, { closedAt: serverTimestamp() }));
+        await assertFails(register(visitor()).commit);
+        await assertSucceeds(deleteDoc(closed));
+        await assertSucceeds(register(visitor()).commit);
     });
 
     test("middleName and address may be left out", async () => {
         const db = visitor().firestore();
-        const regId = doc(collection(db, "registrations")).id;
+        const regId = "visitor1";
         const batch = writeBatch(db);
         batch.set(doc(db, "utrs", "555555555555"), claim(regId, "visitor1"));
         batch.set(doc(db, "payment_proofs", regId), proof("visitor1"));
@@ -178,7 +208,7 @@ describe("registering (one batch: UTR claim + payment proof + registration)", ()
             await assertFails(register(visitor(), { regExtra: { status } }).commit);
         }
         const db = visitor().firestore();
-        const regId = doc(collection(db, "registrations")).id;
+        const regId = "visitor1";
         const batch = writeBatch(db);
         batch.set(doc(db, "utrs", UTR), claim(regId, "visitor1"));
         batch.set(doc(db, "payment_proofs", regId), proof("visitor1"));
@@ -214,7 +244,7 @@ describe("registering (one batch: UTR claim + payment proof + registration)", ()
     });
 
     test("an oversize payment screenshot is refused", async () => {
-        await assertFails(register(visitor(), { proofExtra: { image: dataUrl(700001) } }).commit);
+        await assertFails(register(visitor(), { proofExtra: { image: dataUrl(250001) } }).commit);
     });
 
     test("the payment proof must be a JPEG, PNG or WebP data URL", async () => {
@@ -367,6 +397,19 @@ describe("zonals", () => {
         await assertFails(addDoc(collection(db, "zonals"), { name: "x".repeat(61) }));
         await assertFails(addDoc(collection(db, "zonals"), { qr: null }));
         await assertFails(addDoc(collection(db, "zonals"), { name: "Pune", extra: true }));
+    });
+});
+
+describe("settings", () => {
+    test("anyone can see whether registration is closed, but only organisers can change it", async () => {
+        const path = "settings/registrationClosed";
+        await assertSucceeds(getDoc(doc(nobody().firestore(), path)));
+        await assertFails(setDoc(doc(visitor().firestore(), path), { closedAt: serverTimestamp() }));
+        await assertFails(setDoc(doc(nobody().firestore(), path), { closedAt: serverTimestamp() }));
+        await assertFails(setDoc(doc(admin().firestore(), path), { closedAt: serverTimestamp(), note: "x" }));
+        await assertSucceeds(setDoc(doc(admin().firestore(), path), { closedAt: serverTimestamp() }));
+        await assertFails(deleteDoc(doc(visitor().firestore(), path)));
+        await assertFails(setDoc(doc(admin().firestore(), "settings/other"), { closedAt: serverTimestamp() }));
     });
 });
 
