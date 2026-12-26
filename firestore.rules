@@ -100,9 +100,12 @@ service cloud.firestore {
     }
 
     match /registrations/{regId} {
-      // Only together with its payment proof and its UTR claim, in the same batch.
+      // Only together with its payment proof and its UTR claim, in the same batch: both must be new, so
+      // a deleted registration cannot be recreated from a proof or claim it left behind.
       allow create: if signedIn()
         && validRegistration(request.resource.data)
+        && !exists(docPath('payment_proofs', regId))
+        && !exists(docPath('utrs', request.resource.data.utr))
         && existsAfter(docPath('payment_proofs', regId))
         && existsAfter(docPath('utrs', request.resource.data.utr))
         && getAfter(docPath('utrs', request.resource.data.utr)).data.registrationId == regId

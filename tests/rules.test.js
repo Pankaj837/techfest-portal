@@ -251,6 +251,22 @@ describe("registering (one batch: UTR claim + payment proof + registration)", ()
         await assertSucceeds(register(otherVisitor(), { owner: "visitor2", utr: "210987654321" }).commit);
     });
 
+    test("a deleted registration cannot be recreated from the proof and UTR claim it left behind", async () => {
+        await assertSucceeds(deleteDoc(doc(admin().firestore(), "registrations/r1")));
+        await assertFails(setDoc(doc(visitor().firestore(), "registrations/r1"), registration("visitor1", SEEDED_UTR)));
+    });
+
+    test("a deleted registration cannot be recreated with a new UTR around its old proof", async () => {
+        const db = admin().firestore();
+        await assertSucceeds(deleteDoc(doc(db, "registrations/r1")));
+        await assertSucceeds(deleteDoc(doc(db, `utrs/${SEEDED_UTR}`)));
+        const vdb = visitor().firestore();
+        const batch = writeBatch(vdb);
+        batch.set(doc(vdb, `utrs/${UTR}`), claim("r1", "visitor1"));
+        batch.set(doc(vdb, "registrations/r1"), registration("visitor1", UTR));
+        await assertFails(batch.commit());
+    });
+
     test("a visitor cannot add a proof or a UTR claim to an existing registration", async () => {
         const db = visitor().firestore();
         await assertFails(setDoc(doc(db, "payment_proofs/r1"), proof("visitor1")));

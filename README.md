@@ -87,8 +87,12 @@ npx --yes firebase-tools@16.0.1 emulators:start --only hosting --project demo-te
 ## Free plan limits
 
 The Spark plan cannot be charged; if a daily limit is reached, the app stops working until the next day. The
-limits that matter here are 1 GiB of stored data (a screenshot is kept under about 450 KB, so several thousand
-registrations fit), 20,000 writes and 50,000 reads a day.
+limits that matter here are 1 GiB of stored data, 20,000 writes and 50,000 reads a day, and 10 GiB a month of
+data sent out of Firestore. A screenshot is stored as up to about 600 KB of text (most are much smaller), so at
+least about 1,700 registrations fit, and several thousand with typical screenshots. Every visit to the form
+downloads all the zonals with their QR codes (up to about 250 KB each), so with ten zonals at about 100 KB each,
+roughly 10,000 visits a month use the whole 10 GiB. The rules do not limit how many registrations one visitor
+makes, so a script could fill the stored-data limit in about a day.
 
 Hosting on the Spark plan includes 10 GB of storage for the site's files and 360 MB of data transfer a day (the
 Hosting documentation gives the transfer limit as 10 GB a month). A first visit downloads about 250 KB from
