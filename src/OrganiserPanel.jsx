@@ -2,12 +2,13 @@
 // viewer. App.jsx loads this file only when someone opens the panel.
 
 import React from "react";
-import { signInWithEmailAndPassword, signOut } from "firebase/auth";
+import { sendPasswordResetEmail, signInWithEmailAndPassword, signOut } from "firebase/auth";
 import { addDoc, collection, deleteDoc, doc, getDoc, onSnapshot, orderBy, query, serverTimestamp, setDoc, updateDoc,
     writeBatch } from "firebase/firestore";
 import { csvFileName, registrationsCsv } from "./csv.js";
 import { auth, db, registrationClosedRef } from "./firebase.js";
 import { statusEmailLink } from "./email.js";
+import { isEmail } from "./fields.js";
 import { compressImage } from "./image.js";
 import InputField from "./InputField.jsx";
 import Modal from "./Modal.jsx";
@@ -127,21 +128,51 @@ export default function OrganiserPanel({ open, onClose, user, isAdmin, zonals, i
     );
 }
 
+const signInMessage = (error, fallback) => ({
+    "auth/network-request-failed": "No connection. Check your internet and try again.",
+    "auth/too-many-requests": "Too many tries. Wait a few minutes and try again.",
+    "auth/quota-exceeded": "Too many tries. Wait a few minutes and try again.",
+})[error?.code] ?? fallback;
+
 function SignIn({ user, onClose, onSignOut }) {
     const [email, setEmail] = React.useState("");
     const [password, setPassword] = React.useState("");
     const [error, setError] = React.useState("");
+    const [notice, setNotice] = React.useState("");
     const [isLoading, setIsLoading] = React.useState(false);
+
+    const handleReset = async () => {
+        setNotice("");
+        if (!isEmail(email.trim())) {
+            setError("Enter your organiser email above first, then choose \"Forgot password?\" again.");
+            return;
+        }
+        setError("");
+        setIsLoading(true);
+        try {
+            // The answer is the same for an unknown address, so it does not tell anyone who has an account.
+            await sendPasswordResetEmail(auth, email.trim()).catch((error) => {
+                if (error?.code !== "auth/user-not-found") throw error;
+            });
+            setNotice(`If ${email.trim()} has an account, a reset link is on its way. Check the spam folder too.`);
+        } catch (error) {
+            console.error("Error sending the password reset email:", error);
+            setError(signInMessage(error, "Could not send the reset email. Please try again."));
+        } finally {
+            setIsLoading(false);
+        }
+    };
 
     const handleSignIn = async (e) => {
         e.preventDefault();
         setError("");
+        setNotice("");
         setIsLoading(true);
         try {
             await signInWithEmailAndPassword(auth, email.trim(), password);
             setPassword("");
-        } catch {
-            setError("Sign-in failed. Check the email and password.");
+        } catch (error) {
+            setError(signInMessage(error, "Sign-in failed. Check the email and password."));
         } finally {
             setIsLoading(false);
         }
@@ -165,7 +196,11 @@ function SignIn({ user, onClose, onSignOut }) {
                     <InputField label="Email" type="email" autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} />
                     <InputField label="Password" type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} />
                     {error && <p role="alert" className="error-text">{error}</p>}
-                    <button type="submit" disabled={isLoading} className="px-4 py-2 bg-indigo-600 text-white rounded-lg font-semibold hover:bg-indigo-700 disabled:bg-indigo-300">{isLoading ? "Signing in..." : "Sign in"}</button>
+                    <p role="status" className="text-sm text-slate-600 empty:hidden">{notice}</p>
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                        <button type="submit" disabled={isLoading} className="px-4 py-2 bg-indigo-600 text-white rounded-lg font-semibold hover:bg-indigo-700 disabled:bg-indigo-300">{isLoading ? "Please wait..." : "Sign in"}</button>
+                        <button type="button" onClick={handleReset} disabled={isLoading} className="text-sm text-indigo-700 underline hover:text-indigo-900">Forgot password?</button>
+                    </div>
                 </form>
             )}
         </Modal>

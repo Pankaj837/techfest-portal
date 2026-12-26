@@ -75,6 +75,9 @@ To make someone an organiser:
    the old password would keep working.
 2. Firestore: create a document `admins/<that user's UID>` (any content, for example `{ "name": "..." }`).
 
+An organiser who forgets the password can choose "Forgot password?" in the sign-in window; Firebase emails a reset
+link.
+
 Deploy the rules (the console's own default rules are replaced):
 
 ```
