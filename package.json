@@ -12,7 +12,7 @@
     "lint": "eslint .",
     "preview": "vite preview",
     "test:rules": "npx --yes firebase-tools@16.0.1 emulators:exec --only firestore --project demo-techfest \"node --test tests/rules.test.js\"",
-    "test": "node --test tests/csv.test.js tests/registrations.test.js tests/email.test.js"
+    "test": "node --test tests/csv.test.js tests/registrations.test.js tests/email.test.js tests/fields.test.js"
   },
   "dependencies": {
     "firebase": "^12.3.0",

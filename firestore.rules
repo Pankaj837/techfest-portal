@@ -15,7 +15,8 @@ rules_version = '2';
 //   anonymous account, and Firebase limits how many of those one network can create per hour;
 // - organisers can close registration by creating settings/registrationClosed, and reopen it by deleting it.
 //   Anyone may read that document, so the form can say that registration is closed;
-// - nobody except organisers can read registrations, payment proofs or UTR claims. Organisers can mark
+// - nobody except organisers can read registrations, payment proofs or UTR claims, except that a visitor can
+//   read the one registration made with their own account. Organisers can mark
 //   a registration "verified" or "rejected" (they cannot change anything else in it), delete
 //   registrations, proofs and UTR claims. The panel deletes a registration together with its proof and,
 //   if it still belongs to that registration, its UTR claim, which frees the UTR;
@@ -116,7 +117,9 @@ service cloud.firestore {
         && existsAfter(docPath('utrs', request.resource.data.utr))
         && getAfter(docPath('utrs', request.resource.data.utr)).data.registrationId == regId
         && getAfter(docPath('utrs', request.resource.data.utr)).data.uid == request.auth.uid;
-      allow read, delete: if isAdmin();
+      // The visitor's own registration, so the app can tell "already saved" from "refused" after a lost connection.
+      allow get: if isAdmin() || (signedIn() && regId == request.auth.uid);
+      allow list, delete: if isAdmin();
       allow update: if isAdmin()
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status'])
         && request.resource.data.status in ['pending', 'verified', 'rejected'];
