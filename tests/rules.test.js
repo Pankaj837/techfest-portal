@@ -320,7 +320,7 @@ describe("reading and changing registrations, proofs and UTR claims", () => {
     const paths = ["registrations/r1", "payment_proofs/r1", `utrs/${SEEDED_UTR}`];
     const collections = ["registrations", "payment_proofs", "utrs"];
 
-    test("visitors (even the owner) and signed-out users cannot read or list them", async () => {
+    test("other visitors and signed-out users cannot read them, and no visitor can list them", async () => {
         for (const ctx of [visitor(), otherVisitor(), nobody()]) {
             const db = ctx.firestore();
             for (const p of paths) await assertFails(getDoc(doc(db, p)));
@@ -328,11 +328,12 @@ describe("reading and changing registrations, proofs and UTR claims", () => {
         }
     });
 
-    test("a visitor cannot read back their own fresh registration", async () => {
+    test("a visitor can read back their own registration, but not its proof or UTR claim", async () => {
         const { regId, commit } = register(visitor());
         await assertSucceeds(commit);
         const db = visitor().firestore();
-        await assertFails(getDoc(doc(db, "registrations", regId)));
+        await assertSucceeds(getDoc(doc(db, "registrations", regId)));
+        await assertFails(getDoc(doc(otherVisitor().firestore(), "registrations", regId)));
         await assertFails(getDoc(doc(db, "payment_proofs", regId)));
         await assertFails(getDoc(doc(db, "utrs", UTR)));
     });

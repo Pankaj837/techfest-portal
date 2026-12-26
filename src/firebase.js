@@ -63,7 +63,9 @@ export function watchSession(onUser, onAdmin) {
 /** Live list of all zonals. Returns a function that stops watching. */
 export function watchZonals(onZonals, onError) {
     return onSnapshot(collection(db, "zonals"), (snapshot) => {
-        onZonals(snapshot.docs.map((d) => ({ id: d.id, ...d.data() })));
+        // Without a connection Firestore answers with an empty list; that must not be shown as "no zones".
+        if (snapshot.empty && snapshot.metadata.fromCache) onError(new Error("No connection to Firestore."));
+        else onZonals(snapshot.docs.map((d) => ({ id: d.id, ...d.data() })));
     }, onError);
 }
 
@@ -76,7 +78,7 @@ export function watchRegistrationClosed(onClosed) {
 /**
  * Saves a registration in one batch, so firestore.rules can check all three documents together: the UTR doc makes
  * each UPI transaction usable once, and the screenshot is kept apart from the registration (only organisers can read
- * either).
+ * the screenshot).
  *
  * The visitor gets an anonymous account here and not on page load, because Firebase allows only about 100 new accounts
  * an hour from one network, and a campus shares one. Each account can register once, so it is signed out afterwards:
@@ -92,8 +94,22 @@ export async function submitRegistration(registration, paymentProof) {
     try {
         await batch.commit();
     } catch (error) {
-        if (error?.code === "permission-denied") await signOut(auth);
-        throw error;
+        if (error?.code !== "permission-denied") throw error;
+        // If the connection dropped after an earlier try was saved, this account already has a registration.
+        const saved = await getDoc(doc(db, "registrations", uid)).catch(() => null);
+        await signOutQuietly();
+        if (!saved?.exists()) throw await isRegistrationClosed() ? new RegistrationClosedError() : error;
+        if (saved.data().utr === registration.utr) return;
+        // It was someone else's, saved earlier on this device: try once more with a new account.
+        if (auth.currentUser) throw error;
+        return submitRegistration(registration, paymentProof);
     }
-    await signOut(auth);
+    await signOutQuietly();
 }
+
+export class RegistrationClosedError extends Error {}
+
+const isRegistrationClosed = () => getDoc(registrationClosedRef).then((snapshot) => snapshot.exists(), () => false);
+
+/** The registration is saved by now (or refused), so a failed sign-out must not be reported as a failed submission. */
+const signOutQuietly = () => signOut(auth).catch((error) => console.error("Error signing out:", error));

@@ -22,6 +22,9 @@ npm install
 npm run dev
 ```
 
+The form works only after you have deployed the rules and added an organiser (both under Security below), and that
+organiser has added a zonal with a payment QR code.
+
 `npm run build` writes a production build to `dist/`.
 
 To try everything without a Firebase project or real data, use the emulators (needs Java), each in its own terminal:
@@ -60,7 +63,7 @@ registration.
 
 Visitors get an anonymous account when they submit the form, and each account can register once. Organisers sign in with email and password
 through the "Organiser Panel" button, and only organisers can change zonals or see registrations, screenshots and
-UTRs; they can change a registration's status but nothing else in it, or delete it. The rules check each registration's
+UTRs (a visitor's account can read back only the one registration it made); they can change a registration's status but nothing else in it, or delete it. The rules check each registration's
 fields, but not that its zonal exists or has a payment QR code; only the form checks that. The rules that
 enforce all this are in `firestore.rules`, and `tests/rules.test.js` checks them on the Firebase emulator
 (`npm run test:rules`, needs Java; CI runs it on every push).
@@ -95,7 +98,8 @@ The site is then live at https://techfest-portal.web.app and https://techfest-po
 same commands again to publish a new version.
 
 To try the built site locally first (no login needed), build it, start the Hosting emulator and open
-http://127.0.0.1:5000:
+http://127.0.0.1:5000. This still uses the real Firebase project from `.env.local`, so anything you submit is
+saved there; use `npm run dev:local` for test data.
 
 ```
 npm run build
@@ -104,8 +108,8 @@ npx --yes firebase-tools@16.0.1 emulators:start --only hosting --project demo-te
 
 ## Free plan limits
 
-The Spark plan cannot be charged; if a daily limit is reached, the app stops working until the next day. The
-limits that matter here are:
+The Spark plan cannot be charged. If a daily limit is reached, the app stops working until the next day; if a
+monthly limit is reached, until the next month. The limits that matter here are:
 
 - 1 GiB of stored data. A screenshot takes at most about 200 KB, so roughly 5,000 registrations fit. Full storage does
   not reset the next day; delete old registrations in the organiser panel.
@@ -134,13 +138,15 @@ src/OrganiserPanel.jsx  sign-in, zonals and registrations for organisers; loaded
 src/firebase.js       Firebase setup, live data and saving a registration
 src/InputField.jsx, src/Modal.jsx  shared form field and dialog
 src/email.js          the ready-written email to a participant
+src/fields.js         cleans up and checks what is typed into the form
+src/registrations.js  checks that a UTR belongs to a registration before deleting it too
 src/csv.js            the registrations CSV export
 src/image.js          shrinks a screenshot or QR image to a small JPEG before it is saved
 src/main.jsx          entry point
 firestore.rules       who may read and write what
 firebase.json         Firestore rules, Hosting and emulator settings
 .firebaserc           the Firebase project that deploy uses
-tests/                tests for the rules (Firebase emulator), the CSV export and the email
+tests/                tests for the rules (Firebase emulator) and unit tests
 scripts/seed-emulator.js  data for trying the app on the emulators
 index.html            page shell
 ```

@@ -4,6 +4,8 @@ import React from "react";
 
 import { flushSync } from "react-dom";
 
+import { cleanName, cleanPhone, cleanUtr, isEmail, isName } from "./fields.js";
+
 import { compressImage } from "./image.js";
 
 import Confirmation from "./Confirmation.jsx";
@@ -67,6 +69,8 @@ export default function TechFestPortal() {
     const [errors, setErrors] = React.useState({});
 
     const [isLoading, setIsLoading] = React.useState(false);
+
+    const [isSlow, setIsSlow] = React.useState(false); // submitting is taking so long that the connection may be down
 
     const [submitted, setSubmitted] = React.useState(null); // the saved registration that the confirmation shows
 
@@ -153,9 +157,6 @@ export default function TechFestPortal() {
 
             setZonalsStatus("ready");
 
-            // A zonal that was renamed or deleted can no longer be chosen.
-            setSelectedZonal((current) => (zonalsData.some((z) => z.name === current) ? current : ""));
-
         }, (error) => {
 
             console.error("Error fetching zonals:", error);
@@ -165,6 +166,32 @@ export default function TechFestPortal() {
         });
 
     }, [firebase]);
+
+    React.useEffect(() => {
+
+        // A zonal that was renamed or deleted can no longer be chosen.
+        if (zonalsStatus !== "ready" || !selectedZonal || zonals.some((z) => z.name === selectedZonal)) return;
+
+        setSelectedZonal("");
+
+        showToast(`The organisers changed or removed ${selectedZonal}. Please choose your zone again. If you have already paid, do not pay twice.`, "error");
+
+    }, [zonals, zonalsStatus, selectedZonal, showToast]);
+
+    React.useEffect(() => {
+
+        if (!isLoading) return;
+
+        // Without a connection the submission waits for one, for as long as the page stays open.
+        const timer = setTimeout(() => setIsSlow(true), 15000);
+
+        const warn = (e) => e.preventDefault();
+
+        window.addEventListener("beforeunload", warn);
+
+        return () => { clearTimeout(timer); setIsSlow(false); window.removeEventListener("beforeunload", warn); };
+
+    }, [isLoading]);
 
     React.useEffect(() => {
 
@@ -190,19 +217,19 @@ export default function TechFestPortal() {
 
         const newErr = {};
 
-        if (!firstName.trim()) newErr.firstName = "First name is required.";
+        if (!isName(firstName)) newErr.firstName = "First name is required.";
 
-        if (!lastName.trim()) newErr.lastName = "Last name is required.";
+        if (!isName(lastName)) newErr.lastName = "Last name is required.";
 
-        if (phone.length !== 10) newErr.phone = "Enter exactly 10 digits.";
+        if (phone.length !== 10) newErr.phone = "Enter a 10-digit mobile number.";
 
         if (!gender) newErr.gender = "Please select a gender.";
 
-        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) newErr.email = "Enter a valid email address.";
+        if (!isEmail(email.trim())) newErr.email = "Enter a valid email address.";
 
         if (address.trim().length > MAX_ADDRESS) newErr.address = `Address can be at most ${MAX_ADDRESS} characters.`;
 
-        if (!selectedZonal) newErr.zonal = "Please select your zonal location.";
+        if (!selectedZonal) newErr.zonal = "Please select your zonal city.";
 
         else if (!currentZonalQR) newErr.paymentProof = `Payment for ${selectedZonal} is not open yet (no payment QR code), so you cannot register for it right now.`;
 
@@ -282,7 +309,7 @@ export default function TechFestPortal() {
 
                 firstName: firstName.trim(), middleName: middleName.trim(), lastName: lastName.trim(),
 
-                phone, gender, email, address: address.trim(), zonalAddress: selectedZonal, utr,
+                phone, gender, email: email.trim(), address: address.trim(), zonalAddress: selectedZonal, utr,
 
             }, paymentProof);
 
@@ -300,7 +327,11 @@ export default function TechFestPortal() {
 
             console.error("Error submitting form:", error);
 
-            if (error?.code === "permission-denied") {
+            if (error instanceof firebase.RegistrationClosedError) {
+
+                showToast("Registration has just been closed, so this was not saved. If you have already paid, contact the organisers.", "error");
+
+            } else if (error?.code === "permission-denied") {
 
                 // The rules give no reason; a UTR that is already taken is by far the likeliest one.
                 const message = "This UPI transaction ID may already have been used for a registration, or it is invalid. Please check it. If it is correct, contact the organisers.";
@@ -390,17 +421,19 @@ export default function TechFestPortal() {
 
                             <form ref={formRef} onSubmit={handleSubmit} className="form-card" noValidate>
 
+                                {isClosed && <p role="status" className="closed-notice">Registration is closed right now. Please do not pay.</p>}
+
                                 <fieldset className="form-section">
 
                                     <legend>Personal Information</legend>
 
                                     <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
 
-                                        <InputField label="First Name*" autoComplete="given-name" maxLength={50} error={errors.firstName} value={firstName} onChange={(e) => setFirstName(e.target.value.replace(/[^A-Za-z]/g, ""))} />
+                                        <InputField label="First Name*" autoComplete="given-name" maxLength={50} error={errors.firstName} value={firstName} onChange={(e) => setFirstName(cleanName(e.target.value))} />
 
-                                        <InputField label="Middle Name" autoComplete="additional-name" maxLength={50} value={middleName} onChange={(e) => setMiddleName(e.target.value.replace(/[^A-Za-z]/g, ""))} />
+                                        <InputField label="Middle Name" autoComplete="additional-name" maxLength={50} value={middleName} onChange={(e) => setMiddleName(cleanName(e.target.value))} />
 
-                                        <InputField label="Last Name*" autoComplete="family-name" maxLength={50} error={errors.lastName} value={lastName} onChange={(e) => setLastName(e.target.value.replace(/[^A-Za-z]/g, ""))} />
+                                        <InputField label="Last Name*" autoComplete="family-name" maxLength={50} error={errors.lastName} value={lastName} onChange={(e) => setLastName(cleanName(e.target.value))} hint="If you have only one name, enter it here too." />
 
                                     </div>
 
@@ -412,7 +445,7 @@ export default function TechFestPortal() {
 
                                     <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
 
-                                        <InputField label="Phone Number*" placeholder="10-digit mobile" autoComplete="tel-national" inputMode="numeric" maxLength={10} error={errors.phone} value={phone} onChange={(e) => setPhone(e.target.value.replace(/\D/g, "").slice(0, 10))} />
+                                        <InputField label="Phone Number*" placeholder="10-digit mobile" autoComplete="tel-national" inputMode="numeric" error={errors.phone} value={phone} onChange={(e) => setPhone(cleanPhone(e.target.value))} />
 
                                         <SelectField label="Gender*" value={gender} onChange={(e) => setGender(e.target.value)} error={errors.gender}>
 
@@ -428,7 +461,7 @@ export default function TechFestPortal() {
 
                                         </SelectField>
 
-                                        <InputField label="Email Address*" type="email" placeholder="you@example.com" autoComplete="email" maxLength={254} error={errors.email} value={email} onChange={(e) => setEmail(e.target.value)} hint="Updates will be shared via this email." />
+                                        <InputField label="Email Address*" type="email" placeholder="you@example.com" autoComplete="email" maxLength={254} error={errors.email} value={email} onChange={(e) => setEmail(e.target.value)} hint="The organisers may use this email to contact you about your registration." />
 
                                     </div>
 
@@ -453,9 +486,9 @@ export default function TechFestPortal() {
                                         <div className="space-y-6">
 
                                             {/* Without a payment QR code there is no screenshot field, so the payment error belongs to the chosen zone. */}
-                                            <SelectField label="Zonal Address*" value={selectedZonal} onChange={(e) => setSelectedZonal(e.target.value)} disabled={zonalAddresses.length === 0} error={errors.zonal} describedBy={errors.paymentProof && !currentZonalQR ? "payment-proof-error" : undefined}>
+                                            <SelectField label="Zonal City*" value={selectedZonal} onChange={(e) => setSelectedZonal(e.target.value)} disabled={zonalAddresses.length === 0} error={errors.zonal} describedBy={errors.paymentProof && !currentZonalQR ? "payment-proof-error" : undefined}>
 
-                                                <option value="">{zonalsStatus === "loading" ? "Loading zones..." : zonalsStatus === "error" ? "Could not load zones" : zonalAddresses.length === 0 ? "No zones open yet" : "-- Select a Zone --"}</option>
+                                                <option value="">{zonalsStatus === "loading" ? "Loading zones..." : zonalsStatus === "error" ? "Could not load zones. Check your connection." : zonalAddresses.length === 0 ? "No zones open yet" : "-- Select a Zone --"}</option>
 
                                                 {zonalAddresses.map((zone) => <option key={zone} value={zone}>{zone}</option>)}
 
@@ -479,7 +512,7 @@ export default function TechFestPortal() {
 
                                             {currentZonalQR && (
 
-                                                <InputField label="UPI Transaction ID (UTR)*" placeholder="12-digit UTR" autoComplete="off" inputMode="numeric" maxLength={12} error={errors.utr} value={utr} onChange={(e) => setUtr(e.target.value.replace(/\D/g, "").slice(0, 12))} hint="12 digits. Your app may call it UTR, UPI transaction ID, UPI Ref. No. or Bank reference ID." />
+                                                <InputField label="UPI Transaction ID (UTR)*" placeholder="12-digit UTR" autoComplete="off" inputMode="numeric" error={errors.utr} value={utr} onChange={(e) => setUtr(cleanUtr(e.target.value))} hint="12 digits. Your app may call it UTR, UPI transaction ID, UPI Ref. No. or Bank reference ID." />
 
                                             )}
 
@@ -487,7 +520,11 @@ export default function TechFestPortal() {
 
                                         <div className="qr-container" aria-live="polite">
 
-                                            {currentZonalQR ? (
+                                            {isClosed ? (
+
+                                                <div className="qr-placeholder">Registration is closed right now. Please do not pay.</div>
+
+                                            ) : currentZonalQR ? (
 
                                                 <>
 
@@ -511,7 +548,7 @@ export default function TechFestPortal() {
 
                                 <div className="form-footer">
 
-                                     {isClosed && <p role="status" className="hint-text mr-4">Registration is closed right now.</p>}
+                                     <p role="status" className="hint-text mr-4">{isSlow ? "Still sending. Check your connection and keep this page open." : isClosed ? "Registration is closed right now." : ""}</p>
 
                                      <button type="submit" disabled={isLoading || isClosed} className="submit-button">{isLoading ? "Submitting..." : "Submit Registration"}</button>
 

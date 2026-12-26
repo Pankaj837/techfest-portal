@@ -74,6 +74,7 @@ export default function OrganiserPanel({ open, onClose, user, isAdmin, zonals, i
     React.useEffect(() => {
         if (!isAdmin || !wantsRegistrations) return;
         return onSnapshot(query(collection(db, "registrations"), orderBy("createdAt", "desc")), (snapshot) => {
+            if (snapshot.empty && snapshot.metadata.fromCache) return; // no connection yet, which is not "no registrations"
             setRegistrations(snapshot.docs.map((d) => ({ id: d.id, ...d.data() })));
             setRegLoad("ready");
         }, (error) => {
@@ -177,11 +178,14 @@ function Zonals({ hidden, zonals, showToast }) {
     const [name, setName] = React.useState("");
     const [qrPreview, setQRPreview] = React.useState(null);
     const [isPreparingQR, setIsPreparingQR] = React.useState(false);
+    const qrPickRef = React.useRef(0); // so a QR image that finishes late cannot end up on another zonal
     const [isSaving, setIsSaving] = React.useState(false);
     const [zoneToDelete, setZoneToDelete] = React.useState(null);
     const qrInputId = React.useId();
 
     const editZone = (zone) => {
+        qrPickRef.current += 1;
+        setIsPreparingQR(false);
         setEditingZone(zone);
         setName(zone?.name ?? "");
         setQRPreview(zone?.qr || null);
@@ -232,14 +236,17 @@ function Zonals({ hidden, zonals, showToast }) {
     const handleQRUpload = async (input) => {
         const file = input.files[0];
         if (!file) return;
+        const pick = ++qrPickRef.current;
         setIsPreparingQR(true);
         try {
-            setQRPreview(await compressImage(file, QR_IMAGE));
+            const image = await compressImage(file, QR_IMAGE);
+            if (pick === qrPickRef.current) setQRPreview(image);
         } catch (error) {
+            if (pick !== qrPickRef.current) return;
             showToast(error.message, "error");
             input.value = "";
         } finally {
-            setIsPreparingQR(false);
+            if (pick === qrPickRef.current) setIsPreparingQR(false);
         }
     };
 

@@ -43,6 +43,8 @@ header p { color: #a7a7ff; }
 
 .confirmation-title { font-size: 1.75rem; font-weight: 700; font-family: 'Orbitron', sans-serif; color: #e0e0ff; outline: none; }
 
+.closed-notice { border: 1px solid rgba(252, 211, 77, 0.5); border-radius: 0.75rem; padding: 0.75rem 1rem; margin-bottom: 2rem; color: #fcd34d; font-weight: 600; text-align: center; }
+
 legend { font-size: 1.25rem; font-weight: 700; font-family: 'Orbitron', sans-serif; color: #e0e0ff; margin-bottom: 1.5rem; }
 
 .input-field label { display: block; font-weight: 500; color: #d1d5db; margin-bottom: 0.5rem; }
