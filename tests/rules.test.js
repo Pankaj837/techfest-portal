@@ -159,6 +159,13 @@ describe("registering (one batch: UTR claim + payment proof + registration)", ()
         await assertSucceeds(batch.commit());
     });
 
+    test("a name may have 50 letters of any script (the rules count characters, not bytes)", async () => {
+        // Devanagari KA, three bytes in UTF-8
+        const name = "\u0915".repeat(50);
+        await assertFails(register(visitor(), { regExtra: { firstName: name + "\u0915" } }).commit);
+        await assertSucceeds(register(visitor(), { regExtra: { firstName: name, middleName: name, lastName: name } }).commit);
+    });
+
     test("signed-out users cannot register", async () => {
         await assertFails(register(nobody()).commit);
     });
@@ -320,22 +327,33 @@ describe("reading and changing registrations, proofs and UTR claims", () => {
     const paths = ["registrations/r1", "payment_proofs/r1", `utrs/${SEEDED_UTR}`];
     const collections = ["registrations", "payment_proofs", "utrs"];
 
-    test("other visitors and signed-out users cannot read them, and no visitor can list them", async () => {
+    test("visitors and signed-out users cannot read registrations or proofs, or list any of them", async () => {
         for (const ctx of [visitor(), otherVisitor(), nobody()]) {
             const db = ctx.firestore();
-            for (const p of paths) await assertFails(getDoc(doc(db, p)));
+            for (const p of ["registrations/r1", "payment_proofs/r1"]) await assertFails(getDoc(doc(db, p)));
             for (const c of collections) await assertFails(getDocs(collection(db, c)));
         }
     });
 
-    test("a visitor can read back their own registration, but not its proof or UTR claim", async () => {
+    test("a visitor cannot read back their own fresh registration or its proof", async () => {
         const { regId, commit } = register(visitor());
         await assertSucceeds(commit);
         const db = visitor().firestore();
-        await assertSucceeds(getDoc(doc(db, "registrations", regId)));
-        await assertFails(getDoc(doc(otherVisitor().firestore(), "registrations", regId)));
+        await assertFails(getDoc(doc(db, "registrations", regId)));
         await assertFails(getDoc(doc(db, "payment_proofs", regId)));
-        await assertFails(getDoc(doc(db, "utrs", UTR)));
+    });
+
+    test("a visitor can read their own UTR claim, but not another visitor's", async () => {
+        const { commit } = register(visitor());
+        await assertSucceeds(commit);
+        const db = visitor().firestore();
+        await assertSucceeds(getDoc(doc(db, "utrs", UTR)));
+        // a UTR nobody has claimed
+        await assertFails(getDoc(doc(db, "utrs", "111111111111")));
+        const otherDb = otherVisitor().firestore();
+        await assertFails(getDoc(doc(otherDb, "utrs", UTR)));
+        await assertFails(getDoc(doc(otherDb, `utrs/${SEEDED_UTR}`)));
+        await assertFails(getDoc(doc(nobody().firestore(), "utrs", UTR)));
     });
 
     test("visitors cannot change or delete them", async () => {

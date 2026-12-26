@@ -86,7 +86,9 @@ export function watchRegistrationClosed(onClosed) {
  */
 export async function submitRegistration(registration, paymentProof) {
     await auth.authStateReady();
-    const { uid } = auth.currentUser ?? (await signInAnonymously(auth)).user;
+    // An account still signed in from an earlier try may already have registered, perhaps someone else on this device.
+    const leftOver = auth.currentUser;
+    const { uid } = leftOver ?? (await signInAnonymously(auth)).user;
     const batch = writeBatch(db);
     batch.set(doc(db, "utrs", registration.utr), { registrationId: uid, uid, createdAt: serverTimestamp() });
     batch.set(doc(db, "payment_proofs", uid), { image: paymentProof, uid, createdAt: serverTimestamp() });
@@ -95,13 +97,14 @@ export async function submitRegistration(registration, paymentProof) {
         await batch.commit();
     } catch (error) {
         if (error?.code !== "permission-denied") throw error;
-        // If the connection dropped after an earlier try was saved, this account already has a registration.
-        const saved = await getDoc(doc(db, "registrations", uid)).catch(() => null);
+        // If the connection dropped after an earlier try was saved, this account already holds this UTR's claim. A
+        // visitor can read only their own claim, which has no personal data, and never a registration.
+        const claim = await getDoc(doc(db, "utrs", registration.utr)).catch(() => null);
         await signOutQuietly();
-        if (!saved?.exists()) throw await isRegistrationClosed() ? new RegistrationClosedError() : error;
-        if (saved.data().utr === registration.utr) return;
-        // It was someone else's, saved earlier on this device: try once more with a new account.
-        if (auth.currentUser) throw error;
+        if (claim?.exists() && claim.data().uid === uid) return;
+        if (await isRegistrationClosed()) throw new RegistrationClosedError();
+        // A left-over account may have registered someone else earlier: try once more with a new account.
+        if (!leftOver || auth.currentUser) throw error;
         return submitRegistration(registration, paymentProof);
     }
     await signOutQuietly();
