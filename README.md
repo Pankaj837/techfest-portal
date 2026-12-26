@@ -49,6 +49,9 @@ screenshot alone is easy to fake; the UTR on the statement is the real check. Th
 email or UTR, filter by status and zonal, and download the registrations it shows as a CSV file for a
 spreadsheet (format the UTR column as a number to see all 12 digits in Excel).
 
+Once a registration is verified or rejected, "Email participant" opens the organiser's own email app with a
+ready-written message; the organiser checks it and presses Send. The portal sends no email itself.
+
 If a participant's UTR is refused although it is theirs, someone else entered it first, perhaps by mistake. Find that
 registration by its UTR and check it; deleting it from the panel frees the UTR. The same tab closes and reopens
 registration.
@@ -130,13 +133,14 @@ src/Confirmation.jsx  shown after a registration has been saved
 src/OrganiserPanel.jsx  sign-in, zonals and registrations for organisers; loaded when it is opened
 src/firebase.js       Firebase setup, live data and saving a registration
 src/InputField.jsx, src/Modal.jsx  shared form field and dialog
+src/email.js          the ready-written email to a participant
 src/csv.js            the registrations CSV export
 src/image.js          shrinks a screenshot or QR image to a small JPEG before it is saved
 src/main.jsx          entry point
 firestore.rules       who may read and write what
 firebase.json         Firestore rules, Hosting and emulator settings
 .firebaserc           the Firebase project that deploy uses
-tests/                tests for the rules (Firebase emulator) and the CSV export
+tests/                tests for the rules (Firebase emulator), the CSV export and the email
 scripts/seed-emulator.js  data for trying the app on the emulators
 index.html            page shell
 ```
