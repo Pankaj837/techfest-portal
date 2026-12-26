@@ -86,7 +86,7 @@ export default function TechFestPortal() {
 
     const [user, setUser] = React.useState(null);
 
-    const [isAdmin, setIsAdmin] = React.useState(false);
+    const [organiser, setOrganiser] = React.useState("no"); // is the user an organiser: "checking" | "yes" | "no" | "error"
 
     // --- UI State (organiser panel, toasts) ---
 
@@ -128,7 +128,7 @@ export default function TechFestPortal() {
 
             setFirebase(module);
 
-            unsubscribe = module.watchSession(setUser, setIsAdmin);
+            unsubscribe = module.watchSession(setUser, setOrganiser);
 
         }).catch((error) => {
 
@@ -285,9 +285,9 @@ export default function TechFestPortal() {
 
         e.preventDefault();
 
-        if (isAdmin) {
+        if (user && !user.isAnonymous) {
 
-            showToast("You are signed in as an organiser. Sign out in the organiser panel to submit a registration.", "error");
+            showToast("You are signed in with an organiser account. Sign out in the organiser panel to submit a registration.", "error");
 
             return;
 
@@ -574,7 +574,7 @@ export default function TechFestPortal() {
 
                 <React.Suspense fallback={null}>
 
-                    <OrganiserPanel open={adminOpen} onClose={() => setAdminOpen(false)} user={user} isAdmin={isAdmin} zonals={zonals} isClosed={isClosed} showToast={showToast} />
+                    <OrganiserPanel open={adminOpen} onClose={() => setAdminOpen(false)} user={user} organiser={organiser} onCheckAgain={() => firebase.checkOrganiser(user, setOrganiser)} zonals={zonals} isClosed={isClosed} showToast={showToast} />
 
                 </React.Suspense>
 
