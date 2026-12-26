@@ -41,6 +41,8 @@ header p { color: #a7a7ff; }
 
 .form-card > fieldset:last-of-type { border-bottom: none; margin-bottom: 0; }
 
+.confirmation-title { font-size: 1.75rem; font-weight: 700; font-family: 'Orbitron', sans-serif; color: #e0e0ff; outline: none; }
+
 legend { font-size: 1.25rem; font-weight: 700; font-family: 'Orbitron', sans-serif; color: #e0e0ff; margin-bottom: 1.5rem; }
 
 .input-field label { display: block; font-weight: 500; color: #d1d5db; margin-bottom: 0.5rem; }
