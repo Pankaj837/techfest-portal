@@ -206,7 +206,7 @@ export default function TechFestPortal() {
 
         else if (!paymentProof) newErr.paymentProof = proofError || "A screenshot of your payment is required.";
 
-        if (currentZonalQR && !/^\d{12}$/.test(utr)) newErr.utr = "Enter the 12-digit UPI transaction ID (UTR) from your payment app.";
+        if (currentZonalQR && !/^\d{12}$/.test(utr)) newErr.utr = "Enter the 12-digit number from your payment app. It may be called UTR, UPI transaction ID, UPI Ref. No. or Bank reference ID.";
 
         showErrors(newErr);
 
@@ -458,7 +458,7 @@ export default function TechFestPortal() {
 
                                         {currentZonalQR && (
 
-                                            <InputField label="UPI Transaction ID (UTR)*" placeholder="12-digit UTR" autoComplete="off" inputMode="numeric" maxLength={12} error={errors.utr} value={utr} onChange={(e) => setUtr(e.target.value.replace(/\D/g, "").slice(0, 12))} hint="The 12-digit UPI transaction ID / UTR shown in your payment app." />
+                                            <InputField label="UPI Transaction ID (UTR)*" placeholder="12-digit UTR" autoComplete="off" inputMode="numeric" maxLength={12} error={errors.utr} value={utr} onChange={(e) => setUtr(e.target.value.replace(/\D/g, "").slice(0, 12))} hint="12 digits. Your app may call it UTR, UPI transaction ID, UPI Ref. No. or Bank reference ID." />
 
                                         )}
 
