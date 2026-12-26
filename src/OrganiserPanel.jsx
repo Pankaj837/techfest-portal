@@ -10,6 +10,7 @@ import { auth, db, registrationClosedRef } from "./firebase.js";
 import { compressImage } from "./image.js";
 import InputField from "./InputField.jsx";
 import Modal from "./Modal.jsx";
+import { ownsClaim } from "./registrations.js";
 
 // Limits from firestore.rules, which allow 300000 characters for a QR data URL; this target stays below that.
 const MAX_ZONAL_NAME = 60;
@@ -371,13 +372,19 @@ function Registrations({ registrations, status, onRetry, isClosed, zonals, showT
         }
     };
 
-    // Deletes all three documents together, which also frees the UTR for a corrected registration.
+    // Deletes the registration, its proof and its UTR claim together, which also frees the UTR for a corrected
+    // registration. The claim is deleted only if it still belongs to this registration (see registrations.js).
     const deleteRegistration = async () => {
-        const batch = writeBatch(db);
-        batch.delete(doc(db, "registrations", toDelete.id));
-        batch.delete(doc(db, "payment_proofs", toDelete.id));
-        batch.delete(doc(db, "utrs", toDelete.utr));
+        const registration = toDelete;
         try {
+            const batch = writeBatch(db);
+            batch.delete(doc(db, "registrations", registration.id));
+            batch.delete(doc(db, "payment_proofs", registration.id));
+            if (typeof registration.utr === "string") {
+                const claimRef = doc(db, "utrs", registration.utr);
+                const claim = await getDoc(claimRef);
+                if (ownsClaim(registration, claim.data())) batch.delete(claimRef);
+            }
             await batch.commit();
             showToast("Registration deleted.");
         } catch (error) {

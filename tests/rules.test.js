@@ -293,6 +293,22 @@ describe("registering (one batch: UTR claim + payment proof + registration)", ()
         await assertFails(setDoc(doc(db, "utrs/123123123123"), claim("r1", "visitor1")));
     });
 
+    test("a registration cannot reuse the UTR claim left behind when only it and its proof were deleted", async () => {
+        await assertSucceeds(register(visitor()).commit);
+        const adb = admin().firestore();
+        const batch = writeBatch(adb);
+        batch.delete(doc(adb, "registrations/visitor1"));
+        batch.delete(doc(adb, "payment_proofs/visitor1"));
+        await assertSucceeds(batch.commit());
+        await assertFails(register(visitor(), { skipClaim: true }).commit);
+    });
+
+    test("a visitor cannot put back a payment proof an organiser deleted", async () => {
+        await assertSucceeds(register(visitor()).commit);
+        await assertSucceeds(deleteDoc(doc(admin().firestore(), "payment_proofs/visitor1")));
+        await assertFails(setDoc(doc(visitor().firestore(), "payment_proofs/visitor1"), proof("visitor1")));
+    });
+
     test("after an organiser frees a UTR, a new registration can use it but the old one cannot reclaim it", async () => {
         await assertSucceeds(deleteDoc(doc(admin().firestore(), `utrs/${SEEDED_UTR}`)));
         await assertFails(setDoc(doc(visitor().firestore(), `utrs/${SEEDED_UTR}`), claim("r1", "visitor1")));
