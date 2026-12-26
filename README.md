@@ -109,6 +109,8 @@ limits that matter here are:
 - 20,000 writes a day; a registration uses 3.
 - 50,000 reads a day. Each page visit reads every zonal once, and opening the Registrations tab reads every
   registration once until the page is reloaded.
+- 10 GiB a month of data sent out of Firestore. Every visit to the form downloads all the zonals with their QR codes
+  (up to about 100 KB each), so with ten zonals roughly 10,000 visits a month use all of it.
 - About 100 new anonymous accounts an hour from one network, so on a busy campus Wi-Fi some participants may be asked
   to switch to mobile data.
 
