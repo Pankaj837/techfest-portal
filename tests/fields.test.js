@@ -30,6 +30,10 @@ test("a UTR loses its spaces, and a longer or different ID is not cut down to 12
 });
 
 test("only one plain email address is accepted", () => {
-    for (const email of ["asha@example.com", "asha.v+x@mail.iitb.ac.in", "o'neil@example.com"]) assert.equal(isEmail(email), true, email);
-    for (const email of ["a@b", "a@b.com,", "a@b.com.", "a@b..com", "a@b.com;c@d.com", "a b@c.com", ""]) assert.equal(isEmail(email), false, email);
+    for (const email of ["asha@example.com", "asha.v+x@mail.iitb.ac.in", "o'neil@example.com", "r&d@example.com"]) {
+        assert.equal(isEmail(email), true, email);
+        // the email pattern in firestore.rules
+        assert.match(email, /^[^@ ]+@[^@ ]+[.][^@ ]+$/);
+    }
+    for (const email of ["a@b", "a@b.com,", "a@b.com.", "a@b..com", "a@b.com;c@d.com", "a@b.com&c@d.com", "a b@c.com", ""]) assert.equal(isEmail(email), false, email);
 });

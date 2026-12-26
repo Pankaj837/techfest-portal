@@ -37,6 +37,9 @@ test("an address that could add recipients or headers is refused", () => {
         assert.equal(statusEmailLink({ ...registration, email }), null, String(email));
     }
     assert.equal(parse(statusEmailLink({ ...registration, email: "a%2Cb@example.com" })).to, "a%2Cb@example.com");
+    const ampersand = parse(statusEmailLink({ ...registration, email: "r&d@example.com" }));
+    assert.equal(ampersand.to, "r&d@example.com");
+    assert.deepEqual(ampersand.params, ["subject", "body"]);
 });
 
 test("a name cannot add fields to the link", () => {

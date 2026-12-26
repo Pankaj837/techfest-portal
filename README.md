@@ -53,7 +53,9 @@ email or UTR, filter by status and zonal, and download the registrations it show
 spreadsheet (format the UTR column as a number to see all 12 digits in Excel).
 
 Once a registration is verified or rejected, "Email participant" opens the organiser's own email app with a
-ready-written message; the organiser checks it and presses Send. The portal sends no email itself.
+ready-written message; the organiser checks it and presses Send. The portal sends no email itself. The button is
+not shown when the stored email is not a single plain address, as with some registrations saved before the form
+checked addresses more strictly; reach those participants another way.
 
 If a participant's UTR is refused although it is theirs, someone else entered it first, perhaps by mistake. Find that
 registration by its UTR and check it; deleting it from the panel frees the UTR. The same tab closes and reopens

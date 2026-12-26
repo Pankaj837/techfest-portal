@@ -16,4 +16,4 @@ export function cleanPhone(value) {
 export const cleanUtr = (value) => value.replace(/[\s-]/g, "").slice(0, 40);
 
 /** One plain address only: a comma, semicolon or "?" could add recipients to an organiser's email. */
-export const isEmail = (value) => /^[^\s@,;:?&<>()"[\]\\]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$/.test(value);
+export const isEmail = (value) => /^[^\s@,;:?<>()"[\]\\]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$/.test(value);
