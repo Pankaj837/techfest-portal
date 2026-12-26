@@ -10,8 +10,11 @@ rules_version = '2';
 //     payment_proofs/<regId>  the payment screenshot as a data URL (a JPEG, PNG or WebP image);
 //     utrs/<utr>              a claim on that UTR, pointing back at <regId>.
 //   Because utrs/<utr> can only be created, never changed, each UTR can be used for one registration
-//   only; a second registration with the same UTR is refused, whoever sends it. The rules do not limit
-//   how many registrations a visitor makes with different UTRs;
+//   only; a second registration with the same UTR is refused, whoever sends it. <regId> is the visitor's
+//   own uid, so one account can register once. The app gives the next person on the same device a new
+//   anonymous account, and Firebase limits how many of those one network can create per hour;
+// - organisers can close registration by creating settings/registrationClosed, and reopen it by deleting it.
+//   Anyone may read that document, so the form can say that registration is closed;
 // - nobody except organisers can read registrations, payment proofs or UTR claims. Organisers can mark
 //   a registration "verified" or "rejected" (they cannot change anything else in it), delete
 //   registrations and proofs, and delete a UTR claim to free a UTR after rejecting a wrong entry;
@@ -47,7 +50,7 @@ service cloud.firestore {
       return v is string && v.matches('[0-9]{12}');
     }
 
-    // Document ids made by the client with doc(collection(db, "registrations")).id
+    // A registration's id is the visitor's uid.
     function validDocId(v) {
       return v is string && v.matches('[A-Za-z0-9]{1,64}');
     }
@@ -80,7 +83,7 @@ service cloud.firestore {
     function validPaymentProof(d) {
       return d.keys().hasOnly(['image', 'uid', 'createdAt'])
         && d.keys().hasAll(['image', 'uid', 'createdAt'])
-        && imageDataUrl(d.image, 700000)
+        && imageDataUrl(d.image, 250000)
         && d.uid == request.auth.uid
         && d.createdAt == request.time;
     }
@@ -100,9 +103,11 @@ service cloud.firestore {
     }
 
     match /registrations/{regId} {
-      // Only together with its payment proof and its UTR claim, in the same batch: both must be new, so
-      // a deleted registration cannot be recreated from a proof or claim it left behind.
+      // Only together with its payment proof and its UTR claim, in the same batch, once per account. Both must be
+      // new, so a deleted registration cannot be recreated from a proof or claim it left behind.
       allow create: if signedIn()
+        && regId == request.auth.uid
+        && !exists(docPath('settings', 'registrationClosed'))
         && validRegistration(request.resource.data)
         && !exists(docPath('payment_proofs', regId))
         && !exists(docPath('utrs', request.resource.data.utr))
@@ -140,6 +145,14 @@ service cloud.firestore {
         && getAfter(docPath('registrations', request.resource.data.registrationId)).data.uid == request.auth.uid;
       allow read, delete: if isAdmin();
       allow update: if false;
+    }
+
+    match /settings/registrationClosed {
+      allow get: if true;
+      allow create: if isAdmin()
+        && request.resource.data.keys().hasOnly(['closedAt'])
+        && request.resource.data.closedAt == request.time;
+      allow delete: if isAdmin();
     }
 
     match /admins/{uid} {

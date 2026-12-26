@@ -5,18 +5,18 @@ import assert from "node:assert/strict";
 import { BOM, REGISTRATION_COLUMNS, csvCell, csvFileName, formatDateTime, registrationsCsv, toCsv } from "../src/csv.js";
 
 describe("csvCell", () => {
-    test("leaves plain text alone", () => {
-        assert.equal(csvCell("Asha"), "Asha");
-        assert.equal(csvCell("123456789012"), "123456789012");
+    test("quotes plain text and leaves it alone otherwise", () => {
+        assert.equal(csvCell("Asha"), '"Asha"');
+        assert.equal(csvCell("123456789012"), '"123456789012"');
     });
 
     test("turns missing values into empty cells", () => {
-        assert.equal(csvCell(undefined), "");
-        assert.equal(csvCell(null), "");
-        assert.equal(csvCell(""), "");
+        assert.equal(csvCell(undefined), '""');
+        assert.equal(csvCell(null), '""');
+        assert.equal(csvCell(""), '""');
     });
 
-    test("quotes commas, quotes and line breaks", () => {
+    test("keeps commas, quotes and line breaks", () => {
         assert.equal(csvCell("Room 4, Hostel 2"), '"Room 4, Hostel 2"');
         assert.equal(csvCell('He said "hi"'), '"He said ""hi"""');
         assert.equal(csvCell("line 1\nline 2"), '"line 1\nline 2"');
@@ -24,21 +24,23 @@ describe("csvCell", () => {
     });
 
     test("neutralises spreadsheet formulas", () => {
-        for (const start of ["=", "+", "-", "@", "\t", "\r"]) {
+        for (const start of ["=", "+", "-", "@", "\t=", "\r=", "\n=", " =", "\u200b=", "\ufeff=", "\uff1d", "\uff0b", "\uff0d", "\uff20"]) {
             assert.ok(csvCell(`${start}1+1`).replace(/^"/, "").startsWith(`'${start}`), JSON.stringify(start));
         }
         assert.equal(csvCell("=HYPERLINK(\"http://x\",\"y\")"), '"\'=HYPERLINK(""http://x"",""y"")"');
-        assert.equal(csvCell("a=b"), "a=b");
+        assert.equal(csvCell("a=b"), '"a=b"');
+        // inside quotes, a semicolon does not start a new cell
+        assert.equal(csvCell("a;=1+1"), '"a;=1+1"');
     });
 
     test("keeps Indian scripts as they are", () => {
-        assert.equal(csvCell("आशा"), "आशा");
+        assert.equal(csvCell("आशा"), '"आशा"');
     });
 });
 
 describe("toCsv", () => {
     test("joins cells with commas and rows with CRLF", () => {
-        assert.equal(toCsv([["a", "b"], ["c,d", ""]]), 'a,b\r\n"c,d",\r\n');
+        assert.equal(toCsv([["a", "b"], ["c,d", ""]]), '"a","b"\r\n"c,d",""\r\n');
     });
 });
 
@@ -53,24 +55,24 @@ describe("registrationsCsv", () => {
     test("starts with a BOM and the header row", () => {
         const csv = registrationsCsv([]);
         assert.ok(csv.startsWith(BOM));
-        assert.equal(csv, `${BOM}${REGISTRATION_COLUMNS.join(",")}\r\n`);
+        assert.equal(csv, `${BOM}"${REGISTRATION_COLUMNS.join('","')}"\r\n`);
     });
 
     test("writes one row per registration in column order, without the uid", () => {
         const lines = registrationsCsv([registration]).slice(BOM.length).split("\r\n");
         assert.equal(lines[1],
-            'Asha,,Verma,9876543210,Female,asha@example.com,"Hostel 2, Room 4\nPowai",Mumbai,123456789012,pending,2026-12-26 09:05:07');
+            '"Asha","","Verma","9876543210","Female","asha@example.com","Hostel 2, Room 4\nPowai","Mumbai","123456789012","pending","2026-12-26 09:05:07"');
         assert.ok(!lines[1].includes("visitor1"));
     });
 
     test("leaves the date empty while the server time is pending", () => {
         const lines = registrationsCsv([{ ...registration, createdAt: null }]).slice(BOM.length).split("\r\n");
-        assert.ok(lines[1].endsWith(",pending,"));
+        assert.ok(lines[1].endsWith(',"pending",""'));
     });
 
     test("neutralises formulas typed into the form", () => {
         const lines = registrationsCsv([{ ...registration, address: "=cmd|' /C calc'!A0" }]).slice(BOM.length).split("\r\n");
-        assert.ok(lines[1].includes(",'=cmd|' /C calc'!A0,"));
+        assert.ok(lines[1].includes(`,"'=cmd|' /C calc'!A0",`));
     });
 });
 
