@@ -53,7 +53,9 @@ email or UTR, filter by status and zonal, and download the registrations it show
 spreadsheet (format the UTR column as a number to see all 12 digits in Excel).
 
 Once a registration is verified or rejected, "Email participant" opens the organiser's own email app with a
-ready-written message; the organiser checks it and presses Send. The portal sends no email itself.
+ready-written message; the organiser checks it and presses Send. The portal sends no email itself. The button is
+not shown when the stored email is not a single plain address, as with some registrations saved before the form
+checked addresses more strictly; reach those participants another way.
 
 If a participant's UTR is refused although it is theirs, someone else entered it first, perhaps by mistake. Find that
 registration by its UTR and check it; deleting it from the panel frees the UTR. The same tab closes and reopens
@@ -63,7 +65,8 @@ registration.
 
 Visitors get an anonymous account when they submit the form, and each account can register once. Organisers sign in with email and password
 through the "Organiser Panel" button, and only organisers can change zonals or see registrations, screenshots and
-UTRs (a visitor's account can read back only the one registration it made); they can change a registration's status but nothing else in it, or delete it. The rules check each registration's
+UTRs (a visitor's account can read only the UTR claim it made, which holds no personal details, so the form can
+tell whether a submission was saved before a lost connection); they can change a registration's status but nothing else in it, or delete it. The rules check each registration's
 fields, but not that its zonal exists or has a payment QR code; only the form checks that. The rules that
 enforce all this are in `firestore.rules`, and `tests/rules.test.js` checks them on the Firebase emulator
 (`npm run test:rules`, needs Java; CI runs it on every push).
@@ -84,6 +87,9 @@ Deploy the rules (the console's own default rules are replaced):
 npx firebase-tools login
 npx firebase-tools deploy --only firestore:rules --project <your-project-id>
 ```
+
+A project whose rules were deployed before visitors could read their own UTR claim must run the deploy command above
+again, because the form now relies on that rule.
 
 ## Publish the site (free)
 
