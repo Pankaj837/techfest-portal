@@ -17,7 +17,8 @@ rules_version = '2';
 //   Anyone may read that document, so the form can say that registration is closed;
 // - nobody except organisers can read registrations, payment proofs or UTR claims. Organisers can mark
 //   a registration "verified" or "rejected" (they cannot change anything else in it), delete
-//   registrations and proofs, and delete a UTR claim to free a UTR after rejecting a wrong entry;
+//   registrations, proofs and UTR claims. The panel deletes a registration together with its proof and,
+//   if it still belongs to that registration, its UTR claim, which frees the UTR;
 // - organisers add, change and delete zonals;
 // - organisers are the users whose uid has a document in /admins. Those documents are added by hand
 //   in the Firebase console; nobody can create them from the app.
