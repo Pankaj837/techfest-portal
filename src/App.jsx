@@ -6,6 +6,8 @@ import { flushSync } from "react-dom";
 
 import { compressImage } from "./image.js";
 
+import Confirmation from "./Confirmation.jsx";
+
 import InputField from "./InputField.jsx";
 
 // Limits from firestore.rules, checked here so the form explains them. Images are stored in Firestore as data
@@ -65,6 +67,8 @@ export default function TechFestPortal() {
     const [errors, setErrors] = React.useState({});
 
     const [isLoading, setIsLoading] = React.useState(false);
+
+    const [submitted, setSubmitted] = React.useState(null); // the saved registration that the confirmation shows
 
     // --- Data from Firestore ---
 
@@ -282,7 +286,7 @@ export default function TechFestPortal() {
 
             }, paymentProof);
 
-            showToast("Registration successful!");
+            setSubmitted({ firstName: firstName.trim(), zonal: selectedZonal, utr });
 
             setFirstName(""); setMiddleName(""); setLastName("");
 
@@ -320,6 +324,17 @@ export default function TechFestPortal() {
             setIsLoading(false);
 
         }
+
+    };
+
+    // The button that had the focus goes away with the confirmation, so the new form's first field takes it.
+    const startAnother = () => {
+
+        flushSync(() => setSubmitted(null));
+
+        window.scrollTo(0, 0);
+
+        formRef.current?.querySelector("input")?.focus({ preventScroll: true });
 
     };
 
@@ -367,136 +382,144 @@ export default function TechFestPortal() {
 
                     <main>
 
-                        <form ref={formRef} onSubmit={handleSubmit} className="form-card" noValidate>
+                        {submitted ? (
 
-                            <fieldset className="form-section">
+                            <Confirmation {...submitted} onAnother={startAnother} />
 
-                                <legend>Personal Information</legend>
+                        ) : (
 
-                                <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+                            <form ref={formRef} onSubmit={handleSubmit} className="form-card" noValidate>
 
-                                    <InputField label="First Name*" autoComplete="given-name" maxLength={50} error={errors.firstName} value={firstName} onChange={(e) => setFirstName(e.target.value.replace(/[^A-Za-z]/g, ""))} />
+                                <fieldset className="form-section">
 
-                                    <InputField label="Middle Name" autoComplete="additional-name" maxLength={50} value={middleName} onChange={(e) => setMiddleName(e.target.value.replace(/[^A-Za-z]/g, ""))} />
+                                    <legend>Personal Information</legend>
 
-                                    <InputField label="Last Name*" autoComplete="family-name" maxLength={50} error={errors.lastName} value={lastName} onChange={(e) => setLastName(e.target.value.replace(/[^A-Za-z]/g, ""))} />
+                                    <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
 
-                                </div>
+                                        <InputField label="First Name*" autoComplete="given-name" maxLength={50} error={errors.firstName} value={firstName} onChange={(e) => setFirstName(e.target.value.replace(/[^A-Za-z]/g, ""))} />
 
-                            </fieldset>
+                                        <InputField label="Middle Name" autoComplete="additional-name" maxLength={50} value={middleName} onChange={(e) => setMiddleName(e.target.value.replace(/[^A-Za-z]/g, ""))} />
 
-                            <fieldset className="form-section">
+                                        <InputField label="Last Name*" autoComplete="family-name" maxLength={50} error={errors.lastName} value={lastName} onChange={(e) => setLastName(e.target.value.replace(/[^A-Za-z]/g, ""))} />
 
-                                <legend>Contact & Personal Details</legend>
+                                    </div>
 
-                                <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+                                </fieldset>
 
-                                    <InputField label="Phone Number*" placeholder="10-digit mobile" autoComplete="tel-national" inputMode="numeric" maxLength={10} error={errors.phone} value={phone} onChange={(e) => setPhone(e.target.value.replace(/\D/g, "").slice(0, 10))} />
+                                <fieldset className="form-section">
 
-                                    <SelectField label="Gender*" value={gender} onChange={(e) => setGender(e.target.value)} error={errors.gender}>
+                                    <legend>Contact & Personal Details</legend>
 
-                                        <option value="">-- Select --</option>
+                                    <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
 
-                                        <option value="Male">Male</option>
+                                        <InputField label="Phone Number*" placeholder="10-digit mobile" autoComplete="tel-national" inputMode="numeric" maxLength={10} error={errors.phone} value={phone} onChange={(e) => setPhone(e.target.value.replace(/\D/g, "").slice(0, 10))} />
 
-                                        <option value="Female">Female</option>
+                                        <SelectField label="Gender*" value={gender} onChange={(e) => setGender(e.target.value)} error={errors.gender}>
 
-                                        <option value="Rather not Say">Rather not Say</option>
+                                            <option value="">-- Select --</option>
 
-                                        <option value="Others">Others</option>
+                                            <option value="Male">Male</option>
 
-                                    </SelectField>
+                                            <option value="Female">Female</option>
 
-                                    <InputField label="Email Address*" type="email" placeholder="you@example.com" autoComplete="email" maxLength={254} error={errors.email} value={email} onChange={(e) => setEmail(e.target.value)} hint="Updates will be shared via this email." />
+                                            <option value="Rather not Say">Rather not Say</option>
 
-                                </div>
-
-                            </fieldset>
-
-                            <fieldset className="form-section">
-
-                                <legend id="address-legend">Address</legend>
-
-                                 <textarea aria-labelledby="address-legend" aria-invalid={Boolean(errors.address)} aria-describedby={errors.address ? "address-error" : undefined} value={address} onChange={(e) => setAddress(e.target.value)} placeholder="Enter your full mailing address..." autoComplete="street-address" rows={4} maxLength={MAX_ADDRESS} className={errors.address ? 'has-error' : ''} />
-
-                                 {errors.address && <p id="address-error" className="error-text">{errors.address}</p>}
-
-                            </fieldset>
-
-                            <fieldset className="form-section">
-
-                                <legend>Zonal Details & Payment</legend>
-
-                                <div className="grid grid-cols-1 md:grid-cols-2 gap-6 items-start">
-
-                                    <div className="space-y-6">
-
-                                        {/* Without a payment QR code there is no screenshot field, so the payment error belongs to the chosen zone. */}
-                                        <SelectField label="Zonal Address*" value={selectedZonal} onChange={(e) => setSelectedZonal(e.target.value)} disabled={zonalAddresses.length === 0} error={errors.zonal} describedBy={errors.paymentProof && !currentZonalQR ? "payment-proof-error" : undefined}>
-
-                                            <option value="">{zonalsStatus === "loading" ? "Loading zones..." : zonalsStatus === "error" ? "Could not load zones" : zonalAddresses.length === 0 ? "No zones open yet" : "-- Select a Zone --"}</option>
-
-                                            {zonalAddresses.map((zone) => <option key={zone} value={zone}>{zone}</option>)}
+                                            <option value="Others">Others</option>
 
                                         </SelectField>
 
-                                        {currentZonalQR && (
-
-                                            <div className="input-field">
-
-                                                <label htmlFor="payment-proof">Payment Screenshot*</label>
-
-                                                <input id="payment-proof" ref={proofInputRef} type="file" accept="image/*" onChange={(e) => handlePaymentProofUpload(e.target.files[0])} aria-required="true" aria-invalid={Boolean(errors.paymentProof)} aria-describedby={errors.paymentProof ? "payment-proof-error" : "payment-proof-hint"} className={errors.paymentProof ? 'has-error' : ''} />
-
-                                                {!errors.paymentProof && <p id="payment-proof-hint" aria-live="polite" className="hint-text">{isPreparingProof ? "Preparing screenshot..." : paymentProof ? "Screenshot ready." : "A screenshot of the payment confirmation in your payment app."}</p>}
-
-                                            </div>
-
-                                        )}
-
-                                        {errors.paymentProof && <p id="payment-proof-error" role="alert" className="error-text">{errors.paymentProof}</p>}
-
-                                        {currentZonalQR && (
-
-                                            <InputField label="UPI Transaction ID (UTR)*" placeholder="12-digit UTR" autoComplete="off" inputMode="numeric" maxLength={12} error={errors.utr} value={utr} onChange={(e) => setUtr(e.target.value.replace(/\D/g, "").slice(0, 12))} hint="12 digits. Your app may call it UTR, UPI transaction ID, UPI Ref. No. or Bank reference ID." />
-
-                                        )}
+                                        <InputField label="Email Address*" type="email" placeholder="you@example.com" autoComplete="email" maxLength={254} error={errors.email} value={email} onChange={(e) => setEmail(e.target.value)} hint="Updates will be shared via this email." />
 
                                     </div>
 
-                                    <div className="qr-container" aria-live="polite">
+                                </fieldset>
 
-                                        {currentZonalQR ? (
+                                <fieldset className="form-section">
 
-                                            <>
+                                    <legend id="address-legend">Address</legend>
 
-                                                <img src={currentZonalQR} alt="Zonal QR Code" className="qr-code"/>
+                                     <textarea aria-labelledby="address-legend" aria-invalid={Boolean(errors.address)} aria-describedby={errors.address ? "address-error" : undefined} value={address} onChange={(e) => setAddress(e.target.value)} placeholder="Enter your full mailing address..." autoComplete="street-address" rows={4} maxLength={MAX_ADDRESS} className={errors.address ? 'has-error' : ''} />
 
-                                                <p>Scan to pay for {selectedZonal}</p>
+                                     {errors.address && <p id="address-error" className="error-text">{errors.address}</p>}
 
-                                            </>
+                                </fieldset>
 
-                                        ) : (
+                                <fieldset className="form-section">
 
-                                            <div className="qr-placeholder">{!selectedZonal ? 'Select a zone to see QR code.' : `No payment QR code has been added for ${selectedZonal} yet, so registration for it is not open.`}</div>
+                                    <legend>Zonal Details & Payment</legend>
 
-                                        )}
+                                    <div className="grid grid-cols-1 md:grid-cols-2 gap-6 items-start">
+
+                                        <div className="space-y-6">
+
+                                            {/* Without a payment QR code there is no screenshot field, so the payment error belongs to the chosen zone. */}
+                                            <SelectField label="Zonal Address*" value={selectedZonal} onChange={(e) => setSelectedZonal(e.target.value)} disabled={zonalAddresses.length === 0} error={errors.zonal} describedBy={errors.paymentProof && !currentZonalQR ? "payment-proof-error" : undefined}>
+
+                                                <option value="">{zonalsStatus === "loading" ? "Loading zones..." : zonalsStatus === "error" ? "Could not load zones" : zonalAddresses.length === 0 ? "No zones open yet" : "-- Select a Zone --"}</option>
+
+                                                {zonalAddresses.map((zone) => <option key={zone} value={zone}>{zone}</option>)}
+
+                                            </SelectField>
+
+                                            {currentZonalQR && (
+
+                                                <div className="input-field">
+
+                                                    <label htmlFor="payment-proof">Payment Screenshot*</label>
+
+                                                    <input id="payment-proof" ref={proofInputRef} type="file" accept="image/*" onChange={(e) => handlePaymentProofUpload(e.target.files[0])} aria-required="true" aria-invalid={Boolean(errors.paymentProof)} aria-describedby={errors.paymentProof ? "payment-proof-error" : "payment-proof-hint"} className={errors.paymentProof ? 'has-error' : ''} />
+
+                                                    {!errors.paymentProof && <p id="payment-proof-hint" aria-live="polite" className="hint-text">{isPreparingProof ? "Preparing screenshot..." : paymentProof ? "Screenshot ready." : "A screenshot of the payment confirmation in your payment app."}</p>}
+
+                                                </div>
+
+                                            )}
+
+                                            {errors.paymentProof && <p id="payment-proof-error" role="alert" className="error-text">{errors.paymentProof}</p>}
+
+                                            {currentZonalQR && (
+
+                                                <InputField label="UPI Transaction ID (UTR)*" placeholder="12-digit UTR" autoComplete="off" inputMode="numeric" maxLength={12} error={errors.utr} value={utr} onChange={(e) => setUtr(e.target.value.replace(/\D/g, "").slice(0, 12))} hint="12 digits. Your app may call it UTR, UPI transaction ID, UPI Ref. No. or Bank reference ID." />
+
+                                            )}
+
+                                        </div>
+
+                                        <div className="qr-container" aria-live="polite">
+
+                                            {currentZonalQR ? (
+
+                                                <>
+
+                                                    <img src={currentZonalQR} alt="Zonal QR Code" className="qr-code"/>
+
+                                                    <p>Scan to pay for {selectedZonal}</p>
+
+                                                </>
+
+                                            ) : (
+
+                                                <div className="qr-placeholder">{!selectedZonal ? 'Select a zone to see QR code.' : `No payment QR code has been added for ${selectedZonal} yet, so registration for it is not open.`}</div>
+
+                                            )}
+
+                                        </div>
 
                                     </div>
+
+                                </fieldset>
+
+                                <div className="form-footer">
+
+                                     {isClosed && <p role="status" className="hint-text mr-4">Registration is closed right now.</p>}
+
+                                     <button type="submit" disabled={isLoading || isClosed} className="submit-button">{isLoading ? "Submitting..." : "Submit Registration"}</button>
 
                                 </div>
 
-                            </fieldset>
+                            </form>
 
-                            <div className="form-footer">
-
-                                 {isClosed && <p role="status" className="hint-text mr-4">Registration is closed right now.</p>}
-
-                                 <button type="submit" disabled={isLoading || isClosed} className="submit-button">{isLoading ? "Submitting..." : "Submit Registration"}</button>
-
-                            </div>
-
-                        </form>
+                        )}
 
                     </main>
 

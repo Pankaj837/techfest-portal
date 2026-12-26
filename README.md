@@ -126,6 +126,7 @@ day; payment screenshots and QR codes come from Firestore, not from Hosting.
 
 ```
 src/App.jsx           the registration form
+src/Confirmation.jsx  shown after a registration has been saved
 src/OrganiserPanel.jsx  sign-in, zonals and registrations for organisers; loaded when it is opened
 src/firebase.js       Firebase setup, live data and saving a registration
 src/InputField.jsx, src/Modal.jsx  shared form field and dialog
