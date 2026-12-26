@@ -60,7 +60,8 @@ const matchesSearch = (r, search) => {
 const formatTime = (timestamp) => (timestamp?.toDate ? timestamp.toDate().toLocaleString() : "");
 
 /** Stays mounted while closed (open is false), so the chosen tab, search and filters are kept until it is reopened. */
-export default function OrganiserPanel({ open, onClose, user, isAdmin, zonals, isClosed, showToast }) {
+export default function OrganiserPanel({ open, onClose, user, organiser, onCheckAgain, zonals, isClosed, showToast }) {
+    const isAdmin = organiser === "yes";
     const [tab, setTab] = React.useState("zonals"); // "zonals" | "registrations"
     const [regSearch, setRegSearch] = React.useState("");
     const [regStatusFilter, setRegStatusFilter] = React.useState(""); // "" means all statuses
@@ -104,7 +105,7 @@ export default function OrganiserPanel({ open, onClose, user, isAdmin, zonals, i
 
     if (!open) return null;
 
-    if (!isAdmin) return <SignIn user={user} onClose={onClose} onSignOut={handleSignOut} />;
+    if (!isAdmin) return <SignIn user={user} organiser={organiser} onCheckAgain={onCheckAgain} onClose={onClose} onSignOut={handleSignOut} />;
 
     return (
         <Modal labelledBy="organiser-panel-title" onClose={onClose} className="bg-slate-50 max-w-6xl 2xl:max-w-7xl max-h-[90vh] flex flex-col p-4 md:p-6 shadow-2xl">
@@ -134,7 +135,7 @@ const signInMessage = (error, fallback) => ({
     "auth/quota-exceeded": "Too many tries. Wait a few minutes and try again.",
 })[error?.code] ?? fallback;
 
-function SignIn({ user, onClose, onSignOut }) {
+function SignIn({ user, organiser, onCheckAgain, onClose, onSignOut }) {
     const [email, setEmail] = React.useState("");
     const [password, setPassword] = React.useState("");
     const [error, setError] = React.useState("");
@@ -188,7 +189,10 @@ function SignIn({ user, onClose, onSignOut }) {
             </div>
             {signedInButNotAdmin ? (
                 <div className="space-y-4">
-                    <p className="text-sm text-slate-600">{user.email} is not an organiser account.</p>
+                    <p role="status" className="text-sm text-slate-600">{organiser === "checking" ? "Checking your account..."
+                        : organiser === "error" ? "Could not check your account. Check your connection and try again."
+                        : `${user.email} is not an organiser account.`}</p>
+                    {organiser === "error" && <button onClick={onCheckAgain} className="mr-2 px-4 py-2 bg-indigo-600 text-white rounded-lg font-semibold hover:bg-indigo-700">Try again</button>}
                     <button onClick={onSignOut} className="px-4 py-2 border rounded-lg font-semibold hover:bg-slate-100">Sign out</button>
                 </div>
             ) : (
@@ -217,6 +221,7 @@ function Zonals({ hidden, zonals, showToast }) {
     const [isSaving, setIsSaving] = React.useState(false);
     const [zoneToDelete, setZoneToDelete] = React.useState(null);
     const qrInputId = React.useId();
+    const qrInputRef = React.useRef(null);
 
     const editZone = (zone) => {
         qrPickRef.current += 1;
@@ -224,6 +229,7 @@ function Zonals({ hidden, zonals, showToast }) {
         setEditingZone(zone);
         setName(zone?.name ?? "");
         setQRPreview(zone?.qr || null);
+        qrInputRef.current.value = ""; // otherwise picking the same file for the next zonal would do nothing
     };
 
     const saveZone = async () => {
@@ -233,6 +239,11 @@ function Zonals({ hidden, zonals, showToast }) {
             showToast(`Zonal name can be at most ${MAX_ZONAL_NAME} characters.`, "error");
             return;
         }
+        // The form shows one entry per name, so with two of the same name it could show the wrong QR code.
+        if (zonals.some((z) => z.id !== editingZone?.id && z.name?.trim().toLowerCase() === nameTrim.toLowerCase())) {
+            showToast(`${nameTrim} already exists. Edit that zonal instead.`, "error");
+            return;
+        }
         // firestore.rules only accept a data URL here; a QR saved as a link elsewhere has to be uploaded again.
         if (qrPreview && !qrPreview.startsWith("data:image/")) {
             showToast("Please upload the QR image again before saving.", "error");
@@ -240,12 +251,15 @@ function Zonals({ hidden, zonals, showToast }) {
         }
         setIsSaving(true);
         try {
-            const data = { name: nameTrim, qr: qrPreview || null };
             if (editingZone) {
-                await updateDoc(doc(db, "zonals", editingZone.id), data);
+                // Only what was changed here, so a QR code that another organiser has replaced meanwhile is kept.
+                const changes = {};
+                if (nameTrim !== editingZone.name) changes.name = nameTrim;
+                if (qrPreview !== (editingZone.qr || null)) changes.qr = qrPreview;
+                if (Object.keys(changes).length > 0) await updateDoc(doc(db, "zonals", editingZone.id), changes);
                 showToast("Zonal updated.");
             } else {
-                await addDoc(collection(db, "zonals"), data);
+                await addDoc(collection(db, "zonals"), { name: nameTrim, qr: qrPreview });
                 showToast("Zonal added.");
             }
             editZone(null);
@@ -286,10 +300,10 @@ function Zonals({ hidden, zonals, showToast }) {
     };
 
     return (
-        <div className={`${hidden ? "hidden" : "grid"} md:grid-cols-2 gap-6 overflow-hidden flex-1`}>
-            <div className="flex flex-col">
+        <div className={`${hidden ? "hidden" : "grid"} md:grid-cols-2 gap-6 flex-1 min-h-0 overflow-y-auto md:overflow-hidden`}>
+            <div className="flex flex-col md:min-h-0">
                 <h3 className="font-semibold mb-2">Existing Zonals</h3>
-                <div className="space-y-2 overflow-y-auto pr-2 flex-1">
+                <div className="space-y-2 md:overflow-y-auto md:min-h-0 pr-2 flex-1">
                     {zonals.map((z) => (
                         <div key={z.id} className="flex items-center justify-between border rounded-lg p-3 bg-white shadow-sm">
                             <div className="flex items-center gap-3">
@@ -306,7 +320,7 @@ function Zonals({ hidden, zonals, showToast }) {
                     ))}
                 </div>
             </div>
-            <div className="bg-white p-4 rounded-lg border flex flex-col">
+            <div className="bg-white p-4 rounded-lg border flex flex-col md:min-h-0 md:overflow-y-auto">
                 <h3 className="font-semibold mb-2 flex items-center gap-2">
                     {editingZone ? <IconPencil /> : <IconPlus />}
                     {editingZone ? `Editing: ${editingZone.name}` : "Add New Zonal"}
@@ -315,7 +329,7 @@ function Zonals({ hidden, zonals, showToast }) {
                     <InputField label="Zonal Name (City)" maxLength={MAX_ZONAL_NAME} value={name} onChange={(e) => setName(e.target.value)} />
                     <div>
                         <label htmlFor={qrInputId} className="block text-sm font-medium text-slate-700 mb-1">Payment QR Image</label>
-                        <input id={qrInputId} type="file" accept="image/*" onChange={(e) => handleQRUpload(e.target)} className="text-sm file:mr-4 file:py-2 file:px-4 file:rounded-full file:border-0 file:text-sm file:font-semibold file:bg-indigo-50 file:text-indigo-700 hover:file:bg-indigo-100" />
+                        <input id={qrInputId} ref={qrInputRef} type="file" accept="image/*" onChange={(e) => handleQRUpload(e.target)} className="text-sm file:mr-4 file:py-2 file:px-4 file:rounded-full file:border-0 file:text-sm file:font-semibold file:bg-indigo-50 file:text-indigo-700 hover:file:bg-indigo-100" />
                         {isPreparingQR && <p className="text-sm text-slate-500 mt-2">Preparing image...</p>}
                         {qrPreview && <img src={qrPreview} alt="Preview of the payment QR code" className="w-36 h-36 object-contain border rounded-lg mt-3" />}
                     </div>
@@ -343,6 +357,9 @@ function Registrations({ registrations, status, onRetry, isClosed, zonals, showT
     const [toDelete, setToDelete] = React.useState(null);
     const [isTogglingClosed, setIsTogglingClosed] = React.useState(false);
     const [updatingId, setUpdatingId] = React.useState(null);
+    // Rows marked while a status filter is on stay until the filter changes; otherwise the next person's buttons would
+    // jump under the pointer.
+    const [keptIds, setKeptIds] = React.useState([]);
     const [proofView, setProofView] = React.useState(null); // { id, name, utr, loading | image | error } while the screenshot modal is open
 
     const toggleClosed = async () => {
@@ -381,15 +398,16 @@ function Registrations({ registrations, status, onRetry, isClosed, zonals, showT
     const zonalOptions = [...new Set([...zonals.map((z) => z.name), ...registrations.map((r) => r.zonalAddress)].filter((n) => typeof n === "string" && n))]
         .sort((a, b) => a.localeCompare(b));
 
-    // The registrations the organiser's search and filters leave; the list, its count and the CSV all use these.
-    const shown = registrations.filter((r) => (!statusFilter || r.status === statusFilter)
+    // The registrations the organiser's search and filters leave, for the list and its count.
+    const shown = registrations.filter((r) => (!statusFilter || r.status === statusFilter || keptIds.includes(r.id))
         && (!zonalFilter || r.zonalAddress === zonalFilter)
         && matchesSearch(r, search));
 
     const pendingCount = registrations.filter((r) => r.status === "pending").length;
 
     const downloadCsv = () => {
-        const blob = new Blob([registrationsCsv(shown)], { type: "text/csv;charset=utf-8" });
+        const rows = shown.filter((r) => !statusFilter || r.status === statusFilter);
+        const blob = new Blob([registrationsCsv(rows)], { type: "text/csv;charset=utf-8" });
         const url = URL.createObjectURL(blob);
         const link = document.createElement("a");
         link.href = url;
@@ -398,15 +416,16 @@ function Registrations({ registrations, status, onRetry, isClosed, zonals, showT
         link.click();
         link.remove();
         setTimeout(() => URL.revokeObjectURL(url), 0);
-        showToast(`Downloaded ${shown.length} registration${shown.length === 1 ? "" : "s"}.`);
+        showToast(`Downloaded ${rows.length} registration${rows.length === 1 ? "" : "s"}.`);
     };
 
     const updateStatus = async (registration, newStatus) => {
         if (updatingId === registration.id || registration.status === newStatus) return;
         setUpdatingId(registration.id);
+        setKeptIds((ids) => [...ids, registration.id]);
         try {
             await updateDoc(doc(db, "registrations", registration.id), { status: newStatus });
-            showToast(newStatus === "verified" ? "Marked as verified." : "Marked as rejected.");
+            showToast(`${fullName(registration)} marked as ${newStatus}.`);
         } catch (error) {
             console.error("Error updating registration:", error);
             showToast("Could not update the registration. Please try again.", "error");
@@ -484,7 +503,7 @@ function Registrations({ registrations, status, onRetry, isClosed, zonals, showT
             <div className="grid grid-cols-2 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1fr)_auto] gap-2 mb-2">
                 {/* Escape first clears the search, as browsers do in a search field, and only then closes the panel. */}
                 <input type="search" value={search} onChange={(e) => setSearch(e.target.value)} onKeyDown={(e) => { if (e.key === "Escape" && search) e.stopPropagation(); }} placeholder="Search name, phone, email or UTR" aria-label="Search registrations" className="col-span-2 lg:col-span-1" />
-                <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} aria-label="Filter by status" className="min-w-0">
+                <select value={statusFilter} onChange={(e) => { setKeptIds([]); setStatusFilter(e.target.value); }} aria-label="Filter by status" className="min-w-0">
                     {STATUS_FILTERS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
                 </select>
                 <select value={zonalFilter} onChange={(e) => setZonalFilter(e.target.value)} aria-label="Filter by zonal" className="min-w-0">
@@ -497,7 +516,7 @@ function Registrations({ registrations, status, onRetry, isClosed, zonals, showT
             {shown.length === 0 ? (
                 <div className="border rounded-lg bg-white p-6 text-center text-sm text-slate-600">
                     <p>No registrations match the search and filters.</p>
-                    <button onClick={clearFilters} className="mt-3 px-3 py-1 border rounded-lg hover:bg-slate-100">Clear filters</button>
+                    <button onClick={() => { setKeptIds([]); clearFilters(); }} className="mt-3 px-3 py-1 border rounded-lg hover:bg-slate-100">Clear filters</button>
                 </div>
             ) : (
                 <>

@@ -41,22 +41,28 @@ if (import.meta.env.DEV && import.meta.env.MODE === "emulator") {
 /** The document whose existence closes registration (see firestore.rules). */
 export const registrationClosedRef = doc(db, "settings", "registrationClosed");
 
+/** Reports whether this user is an organiser: "checking", then "yes", "no" or, without an answer, "error". */
+export async function checkOrganiser(user, onOrganiser) {
+    onOrganiser("checking");
+    let answer;
+    try {
+        answer = (await getDoc(doc(db, "admins", user.uid))).exists() ? "yes" : "no";
+    } catch (error) {
+        console.error("Error checking for an organiser account:", error);
+        answer = "error";
+    }
+    if (auth.currentUser?.uid === user.uid) onOrganiser(answer); // not if the user signed out meanwhile
+}
+
 /**
  * Reports every change of user. Organisers are the users listed in /admins (see firestore.rules). Visitors have no
  * account until they submit (see submitRegistration). Returns a function that stops watching.
  */
-export function watchSession(onUser, onAdmin) {
-    return onAuthStateChanged(auth, async (user) => {
+export function watchSession(onUser, onOrganiser) {
+    return onAuthStateChanged(auth, (user) => {
         onUser(user);
-        if (!user || user.isAnonymous) {
-            onAdmin(false);
-            return;
-        }
-        try {
-            onAdmin((await getDoc(doc(db, "admins", user.uid))).exists());
-        } catch {
-            onAdmin(false);
-        }
+        if (!user || user.isAnonymous) onOrganiser("no");
+        else checkOrganiser(user, onOrganiser);
     });
 }
 
